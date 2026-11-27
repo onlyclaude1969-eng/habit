@@ -16,6 +16,7 @@ body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.5 system-ui,Robo
 .wrap{max-width:560px;margin:0 auto;padding:calc(env(safe-area-inset-top) + 14px) 16px calc(env(safe-area-inset-bottom) + 96px)}
 button{font:inherit;color:inherit}
 header{display:flex;align-items:center;gap:14px;margin-bottom:14px}
+header>div:first-child{flex:1}
 h1{font-size:30px;line-height:1.05;margin:0;font-weight:700}
 .sub{color:var(--mute);font-size:14px;margin-top:4px}
 .ring{flex:none;width:64px;height:64px;margin-left:auto;position:relative}
@@ -74,6 +75,29 @@ input,select{width:100%;font:inherit;font-size:16px;padding:11px 12px;border-rad
 .setup ol{padding-left:20px}.setup li{display:list-item;border:0;padding:4px 0}
 .setup .note{font-size:14px;color:var(--mute)}
 .pagebtn{display:block;width:100%;text-align:left;border:0;background:var(--card);border-radius:12px;padding:14px;margin:8px 0;cursor:pointer;min-height:48px}
+.tabs{display:grid;grid-template-columns:1fr 1fr;background:var(--card);border-radius:14px;padding:4px;margin-bottom:14px}
+.tabs button{border:0;background:none;border-radius:10px;padding:10px;min-height:44px;font-weight:600;color:var(--mute);cursor:pointer}
+.tabs button.on{background:var(--acc);color:var(--bg)}
+li.all{display:block;padding:12px 14px}
+li.all .info{display:block;width:100%;background:none;border:0;text-align:left;padding:0;cursor:pointer}
+li.all.off{opacity:.6}
+.nums{display:flex;flex-wrap:wrap;gap:4px 16px;margin-top:6px;font-size:14px;color:var(--mute)}
+.nums b{color:var(--ink);font-variant-numeric:tabular-nums}
+.note2{font-size:13px;color:var(--mute);margin:14px 4px}
+.link{background:none;border:0;color:var(--acc);text-decoration:underline;padding:8px 0;cursor:pointer;font-size:13px}
+.tiles{display:grid;grid-template-columns:repeat(auto-fit,minmax(110px,1fr));gap:8px;margin:12px 0}
+.tiles div{background:var(--bg);border-radius:12px;padding:10px 12px}
+.tiles b{display:block;font-size:22px;font-variant-numeric:tabular-nums;white-space:nowrap}
+.tiles span{font-size:13px;color:var(--mute)}
+dialog h4{margin:16px 0 8px;font-size:15px}
+.heat{display:grid;grid-template-columns:repeat(16,minmax(0,1fr));grid-template-rows:repeat(7,auto);gap:3px}
+.heat i,.legend i{display:block;aspect-ratio:1;border-radius:3px;background:var(--line)}
+.heat i.y,.legend i.y{background:var(--done)}.heat i.n,.legend i.n{background:var(--line)}
+.heat i.x{background:transparent;outline:1px solid var(--line);outline-offset:-1px}.heat i.f{background:transparent}
+.legend{display:flex;align-items:center;gap:6px;flex-wrap:wrap}.legend i{width:12px;height:12px;display:inline-block}
+.mrow{display:grid;grid-template-columns:58px minmax(0,1fr) 30px;gap:8px;align-items:center;font-size:14px;padding:3px 0}
+.mrow b{text-align:right;font-variant-numeric:tabular-nums}
+.bar{height:10px;background:var(--bg);border-radius:5px;overflow:hidden}.bar i{display:block;height:100%;background:var(--done);border-radius:5px}
 code{background:var(--card);padding:1px 5px;border-radius:5px;overflow-wrap:anywhere}
 button:focus-visible,input:focus-visible,select:focus-visible{outline:3px solid var(--acc);outline-offset:2px}
 @media (prefers-reduced-motion:reduce){.chk,.toast{transition:none}}
@@ -110,16 +134,24 @@ button:focus-visible,input:focus-visible,select:focus-visible{outline:3px solid 
 <main class="wrap" id="main" hidden>
   <header>
     <div><h1 id="title">Heute</h1><div class="sub" id="sub"></div></div>
-    <div class="ring" aria-hidden="true"><svg viewBox="0 0 36 36"><circle cx="18" cy="18" r="15.5" fill="none" stroke="var(--line)" stroke-width="4"/><circle id="arc" cx="18" cy="18" r="15.5" fill="none" stroke="var(--done)" stroke-width="4" stroke-linecap="round" stroke-dasharray="0 100" pathLength="100"/></svg><b id="pct">–</b></div>
+    <div class="ring" id="ring" aria-hidden="true"><svg viewBox="0 0 36 36"><circle cx="18" cy="18" r="15.5" fill="none" stroke="var(--line)" stroke-width="4"/><circle id="arc" cx="18" cy="18" r="15.5" fill="none" stroke="var(--done)" stroke-width="4" stroke-linecap="round" stroke-dasharray="0 100" pathLength="100"/></svg><b id="pct">–</b></div>
     <button class="icon" id="syncBtn" aria-label="Mit Notion abgleichen"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><path d="M20 12a8 8 0 0 1-14 5.3M4 12a8 8 0 0 1 14-5.3"/><path d="M18 3v4h-4M6 21v-4h4"/></svg></button>
     <button class="icon" id="settingsBtn" aria-label="Einstellungen"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><path d="M4 7h10M18 7h2M4 17h2M10 17h10"/><circle cx="16" cy="7" r="2"/><circle cx="8" cy="17" r="2"/></svg></button>
   </header>
+  <nav class="tabs" id="tabs"><button class="on" data-view="today">Heute</button><button data-view="all">Alle</button></nav>
   <div class="warn" id="permWarn" hidden>Benachrichtigungen sind aus. Ohne sie gibt es keine Erinnerungen.<br><button class="btn" id="permBtn" type="button">Erlauben</button></div>
+  <div id="todayView">
   <nav class="days" id="days" aria-label="Tag wählen"></nav>
   <ul id="list"></ul>
   <div id="laterBox" hidden><h2>Fällig in Abständen</h2><div class="later" id="later"></div></div>
   <h2>Letzte 7 Tage · Serie</h2>
   <div class="grid" id="grid"></div>
+  </div>
+  <div id="allView" hidden>
+    <ul id="allList"></ul>
+    <div id="pausedBox" hidden><h2>Pausiert</h2><ul id="pausedList"></ul></div>
+    <p class="note2"><span id="histNote"></span> · <button class="link" id="histBtn" type="button">neu laden</button></p>
+  </div>
 </main>
 <button class="fab" id="addBtn" aria-label="Neue Gewohnheit">+</button>
 <div class="toast" id="toast" role="status"></div>
@@ -150,6 +182,19 @@ button:focus-visible,input:focus-visible,select:focus-visible{outline:3px solid 
       <button class="btn pri" id="saveBtn" type="submit">Speichern</button>
     </div>
   </form>
+</dialog>
+
+<dialog id="detail">
+  <h3 id="dTitle"></h3>
+  <p class="sub" id="dSub"></p>
+  <div class="tiles" id="dTiles"></div>
+  <h4>Letzte 16 Wochen</h4>
+  <div class="heat" id="dHeat"></div>
+  <p class="sub legend"><i class="y"></i> erledigt <i class="n"></i> fällig, nicht erledigt</p>
+  <h4>Pro Monat</h4>
+  <div id="dMonths"></div>
+  <p class="sub" id="dFirst"></p>
+  <div class="btns"><button class="btn" id="dEdit" type="button">Bearbeiten</button><button class="btn pri" id="dClose" type="button">Schließen</button></div>
 </dialog>
 
 <dialog id="settings">

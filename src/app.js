@@ -21,7 +21,7 @@ async function save(key, val) { try { await Preferences.set({ key, value: JSON.s
 
 // ---------- state ----------
 let cfg = { token: '', habitDb: '', logDb: '' };
-let habits = [], log = {}, queue = {}, slots = {};
+let habits = [], log = {}, queue = {}, slots = {}, history = {}, histAt = 0, view = 'today';
 let sel = todayIso(), notion = null, syncing = false, lastSync = 0, schemaOk = false;
 const CHANNELS = { Laut: { id: 'h_laut', name: 'Laut (Ton + Pop-up)', importance: 5 }, Normal: { id: 'h_normal', name: 'Normal (Ton)', importance: 3 }, Leise: { id: 'h_leise', name: 'Leise (ohne Ton)', importance: 2 } };
 
@@ -44,8 +44,105 @@ function streak(h) {
 }
 const sorted = () => habits.filter(h => h.active).sort((a, b) => (a.time || '99').localeCompare(b.time || '99') || a.order - b.order);
 
+// ---------- statistics ----------
+// All done dates of a habit: full history from Notion, overridden by the fresher recent log.
+function doneDates(h) {
+  const set = new Set(history[h.id] || []);
+  const cut = addDays(todayIso(), -120);
+  for (const d of [...set]) if (d >= cut && !isDone(h, d)) set.delete(d);
+  for (const k of Object.keys(log)) { const [hid, d] = k.split('|'); if (hid === h.id && log[k].done) set.add(d); }
+  return [...set].sort();
+}
+function stats(h) {
+  const dates = doneDates(h), set = new Set(dates), today = todayIso();
+  const out = { total: dates.length, first: dates[0] || '', last: dates[dates.length - 1] || '', streak: 0, best: 0, rate: null };
+  if (h.interval) return out;
+  const isDue = d => h.days.includes(wd(d));
+  let run = 0;
+  if (dates.length) for (let d = dates[0]; d <= today; d = addDays(d, 1)) {
+    if (!isDue(d)) continue;
+    if (set.has(d)) { run++; out.best = Math.max(out.best, run); } else if (d < today) run = 0;
+  }
+  out.streak = streak(h);
+  const start = dates[0] && dates[0] > addDays(today, -29) ? dates[0] : addDays(today, -29);
+  let due = 0, done = 0;
+  for (let d = start; d <= today; d = addDays(d, 1)) { if (!isDue(d)) continue; if (d === today && !set.has(d)) continue; due++; if (set.has(d)) done++; }
+  out.rate = due ? Math.round(done / due * 100) : null;
+  return out;
+}
+const schedText = h => h.interval ? 'alle ' + h.interval + ' Tage' : (h.days.length === 7 ? 'täglich' : h.days.join(' · '));
+const hintIcon = h => h.hint === 'Aus' ? '🔕' : h.hint === 'Leise' ? '🔈' : h.hint === 'Normal' ? '🔉' : '🔊';
+
+function renderAll() {
+  $('title').textContent = 'Alle';
+  $('sub').textContent = sorted().length + ' aktiv' + (habits.some(h => !h.active) ? ' · ' + habits.filter(h => !h.active).length + ' pausiert' : '');
+  $('ring').hidden = true;
+  const act = sorted(), paused = habits.filter(h => !h.active).sort((a, b) => a.name.localeCompare(b.name));
+  const card = h => { const st = stats(h);
+    const nums = h.interval
+      ? `<span><b>${st.total}×</b> gesamt</span><span>${st.last ? 'zuletzt ' + fmtDate(st.last) : 'noch nie'}</span><span>${h.next ? 'fällig ' + fmtDate(h.next) : ''}</span>`
+      : `<span><b>${st.total}×</b> gesamt</span><span><b>${st.rate === null ? '–' : st.rate + '%'}</b> 30 Tage</span><span><b>${st.streak}</b> Serie · ${st.best} Rekord</span>`;
+    return `<li class="all${h.active ? '' : ' off'}"><button class="info" data-detail="${h.id}"><span class="n">${esc(h.icon)} ${esc(h.name)}</span>
+      <span class="m">${esc(h.time || '–')} · ${esc(schedText(h))} · <span class="k ${h.art === 'Aufgabe' ? 'a' : 'h'}">${esc(h.art)}</span> · ${hintIcon(h)}</span>
+      <span class="nums">${nums}</span></button></li>`; };
+  $('allList').innerHTML = act.length ? act.map(card).join('') : '<li class="empty">Noch keine Gewohnheiten. Tippe auf +.</li>';
+  $('pausedList').innerHTML = paused.map(card).join('');
+  $('pausedBox').hidden = !paused.length;
+  $('histNote').textContent = histAt ? 'Verlauf vollständig geladen · ' + new Date(histAt).toLocaleDateString('de-DE') : 'Lade gesamten Verlauf …';
+}
+
+function openDetail(h) {
+  const st = stats(h), set = new Set(doneDates(h)), today = todayIso();
+  $('dTitle').textContent = (h.icon ? h.icon + ' ' : '') + h.name;
+  $('dSub').textContent = (h.time || '–') + ' · ' + schedText(h) + ' · ' + h.art + (h.active ? '' : ' · pausiert');
+  const tiles = h.interval
+    ? [[st.total + '×', 'gesamt'], [st.last ? fmtDate(st.last) : '–', 'zuletzt'], [h.next ? fmtDate(h.next) : '–', 'nächstes Mal']]
+    : [[st.total + '×', 'gesamt'], [st.rate === null ? '–' : st.rate + '%', 'letzte 30 Tage'], [String(st.streak), 'Serie jetzt'], [String(st.best), 'beste Serie']];
+  $('dTiles').innerHTML = tiles.map(([a, b]) => `<div><b>${esc(a)}</b><span>${esc(b)}</span></div>`).join('');
+  // 16-week heatmap, columns = weeks (Mon..Sun rows)
+  const weeks = 16, todayIdx = (new Date(today + 'T12:00:00').getDay() + 6) % 7;
+  const start = addDays(today, -todayIdx - (weeks - 1) * 7);
+  let cells = '';
+  for (let r = 0; r < 7; r++) for (let c = 0; c < weeks; c++) {
+    const d = addDays(start, c * 7 + r);
+    const cls = d > today ? 'f' : set.has(d) ? 'y' : (!st.first || d < st.first) ? 'x' : (!h.interval && h.days.includes(wd(d))) ? 'n' : 'x';
+    cells += `<i class="${cls}" style="grid-row:${r + 1};grid-column:${c + 1}" title="${d}"></i>`;
+  }
+  $('dHeat').innerHTML = cells;
+  // months
+  const months = [];
+  for (let i = 5; i >= 0; i--) { const x = new Date(); x.setDate(1); x.setMonth(x.getMonth() - i); months.push(x.getFullYear() + '-' + pad(x.getMonth() + 1)); }
+  const counts = months.map(m => [...set].filter(d => d.startsWith(m)).length), max = Math.max(1, ...counts);
+  const MN = ['Jan', 'Feb', 'Mär', 'Apr', 'Mai', 'Jun', 'Jul', 'Aug', 'Sep', 'Okt', 'Nov', 'Dez'];
+  $('dMonths').innerHTML = months.map((m, i) => `<div class="mrow"><span>${MN[+m.slice(5) - 1]} ${m.slice(2, 4)}</span><div class="bar"><i style="width:${counts[i] / max * 100}%"></i></div><b>${counts[i]}</b></div>`).join('');
+  $('dFirst').textContent = st.first ? 'Erster Eintrag: ' + fmtDate(st.first) : 'Noch keine Einträge.';
+  $('dEdit').dataset.id = h.id;
+  $('detail').showModal();
+}
+
+async function loadHistory(force) {
+  if (!notion || (!force && histAt && Date.now() - histAt < 6 * 3600e3)) { renderAll(); return; }
+  renderAll();
+  try {
+    const all = await notion.log(cfg.logDb, '2000-01-01');
+    const h = {};
+    for (const k of Object.keys(all)) { if (!all[k].done) continue; const [hid, d] = k.split('|'); (h[hid] = h[hid] || []).push(d); }
+    history = h; histAt = Date.now(); await save('history', { history, histAt });
+  } catch (e) { if (e.code !== 'offline') toast('Verlauf: ' + e.message, true); }
+  if (view === 'all') renderAll();
+}
+
+function setView(v) {
+  view = v;
+  $('todayView').hidden = v !== 'today'; $('allView').hidden = v !== 'all';
+  for (const b of $('tabs').children) b.classList.toggle('on', b.dataset.view === v);
+  if (v === 'all') loadHistory(); else render();
+}
+
 // ---------- render ----------
 function render() {
+  if (view === 'all') { renderAll(); return; }
+  $('ring').hidden = false;
   const today = todayIso(), dd = new Date(sel + 'T12:00:00');
   $('title').textContent = sel === today ? 'Heute' : wd(sel) + ', ' + dd.getDate() + '.' + (dd.getMonth() + 1) + '.';
   let s = '';
@@ -194,7 +291,8 @@ function openEditor(h) {
   $('fInterval').value = editing.interval || 90; $('fNext').value = editing.next || todayIso();
   $('fDays').innerHTML = WEEKDAYS.map(d => `<button type="button" class="chip${editing.days.includes(d) ? ' on' : ''}" data-day="${d}">${d}</button>`).join('');
   $('hintNote').textContent = HINT_NOTES[editing.hint || 'Laut'];
-  $('delBtn').hidden = !h; modeUI(); $('editor').showModal();
+  $('delBtn').hidden = !h; $('delBtn').textContent = h && !h.active ? 'Aktivieren' : 'Pausieren';
+  modeUI(); $('editor').showModal();
 }
 function modeUI() { const iv = $('fMode').value === 'interval'; $('daysBox').hidden = iv; $('intBox').hidden = !iv; }
 async function saveEditor(e) {
@@ -214,9 +312,13 @@ async function saveEditor(e) {
 }
 async function archiveHabit() {
   if (!editing || !editing.id) return;
-  if ($('delBtn').dataset.confirm !== '1') { $('delBtn').dataset.confirm = '1'; $('delBtn').textContent = 'Wirklich entfernen?'; return; }
-  try { await notion.updateHabit({ ...editing, active: false }); habits = habits.filter(x => x.id !== editing.id); $('editor').close(); await persist(); render(); await reschedule(); toast('Entfernt (in Notion nur deaktiviert)'); }
-  catch (err) { toast(err.message, true); }
+  const want = !editing.active;
+  try {
+    const saved = await notion.updateHabit({ ...editing, active: want });
+    habits = habits.filter(x => x.id !== saved.id).concat(saved);
+    $('editor').close(); await persist(); render(); await reschedule();
+    toast(want ? 'Wieder aktiv' : 'Pausiert – unter „Alle“ wieder aktivierbar');
+  } catch (err) { toast(err.message, true); }
 }
 
 // ---------- setup ----------
@@ -274,7 +376,12 @@ function bind() {
   $('edForm').addEventListener('submit', saveEditor);
   $('cancelBtn').addEventListener('click', () => $('editor').close());
   $('delBtn').addEventListener('click', archiveHabit);
-  $('editor').addEventListener('close', () => { $('delBtn').dataset.confirm = ''; $('delBtn').textContent = 'Entfernen'; });
+  $('tabs').addEventListener('click', e => { const b = e.target.closest('[data-view]'); if (b) setView(b.dataset.view); });
+  const det = e => { const b = e.target.closest('[data-detail]'); if (b) openDetail(habits.find(x => x.id === b.dataset.detail)); };
+  $('allList').addEventListener('click', det); $('pausedList').addEventListener('click', det);
+  $('dClose').addEventListener('click', () => $('detail').close());
+  $('dEdit').addEventListener('click', () => { const h = habits.find(x => x.id === $('dEdit').dataset.id); $('detail').close(); if (h) openEditor(h); });
+  $('histBtn').addEventListener('click', () => loadHistory(true));
   $('tokenForm').addEventListener('submit', connect);
   $('pages').addEventListener('click', e => { const b = e.target.closest('.pagebtn'); if (b) createIn(b.dataset.page); });
   $('backBtn').addEventListener('click', () => showSetup('stToken'));
@@ -289,7 +396,7 @@ function bind() {
   $('permBtn').addEventListener('click', () => reschedule());
   if (native) {
     App.addListener('appStateChange', ({ isActive }) => { if (isActive && notion) { if (sel < addDays(todayIso(), -6)) sel = todayIso(); sync(true); } });
-    App.addListener('backButton', () => { for (const d of ['editor', 'settings']) if ($(d).open) { $(d).close(); return; } App.exitApp(); });
+    App.addListener('backButton', () => { for (const d of ['editor', 'settings', 'detail']) if ($(d).open) { $(d).close(); return; } App.exitApp(); });
   }
 }
 
@@ -297,6 +404,7 @@ function bind() {
   bind();
   cfg = await load('cfg', cfg);
   habits = await load('habits', []); log = await load('log', {}); queue = await load('queue', {}); slots = await load('slots', {});
+  { const hs = await load('history', {}); history = hs.history || {}; histAt = hs.histAt || 0; }
   if (cfg.token) notion = makeClient(cfg.token);
   await setupNotifications();
   if (!cfg.token) { showSetup('stToken'); return; } $('main').hidden = false; render(); sync(true);

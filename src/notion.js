@@ -31,7 +31,7 @@ export function makeClient(token) {
 
   async function queryAll(dbId, body = {}) {
     const out = []; let cursor;
-    for (let i = 0; i < 20; i++) {
+    for (let i = 0; i < 200; i++) {
       const r = await req('POST', `/databases/${dbId}/query`, { page_size: 100, ...body, ...(cursor ? { start_cursor: cursor } : {}) });
       out.push(...r.results);
       if (!r.has_more) break;
