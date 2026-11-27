@@ -75,10 +75,37 @@ export function makeClient(token) {
     me: () => req('GET', '/users/me'),
 
     async findDatabases() {
-      const r = await req('POST', '/search', { filter: { property: 'object', value: 'database' }, page_size: 100 });
-      const byTitle = t => r.results.find(d => txt(d.title).trim() === t);
+      let results = [];
+      for (const q of [HABIT_DB_TITLE, LOG_DB_TITLE, '']) {
+        try {
+          const r = await req('POST', '/search', { query: q, filter: { property: 'object', value: 'database' }, page_size: 100 });
+          results = results.concat(r.results || []);
+        } catch (e) { if (e.status === 401) throw e; }
+      }
+      const byTitle = t => results.find(d => txt(d.title).trim() === t);
       const habit = byTitle(HABIT_DB_TITLE), log = byTitle(LOG_DB_TITLE);
       return { habitDb: habit && habit.id, logDb: log && log.id };
+    },
+
+    // Looks inside a page (and one level of sub-pages) for the two databases.
+    async findInPage(pageId) {
+      const found = {};
+      const scan = async (id, depth) => {
+        let cursor;
+        do {
+          const r = await req('GET', `/blocks/${id}/children?page_size=100` + (cursor ? '&start_cursor=' + cursor : ''));
+          for (const b of r.results) {
+            if (b.type === 'child_database') {
+              const t = (b.child_database.title || '').trim();
+              if (t === HABIT_DB_TITLE && !found.habitDb) found.habitDb = b.id;
+              if (t === LOG_DB_TITLE && !found.logDb) found.logDb = b.id;
+            } else if (b.type === 'child_page' && depth < 1) await scan(b.id, depth + 1);
+          }
+          cursor = r.has_more ? r.next_cursor : null;
+        } while (cursor);
+      };
+      await scan(pageId, 0);
+      return found;
     },
 
     async listPages() {

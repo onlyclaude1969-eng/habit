@@ -214,7 +214,7 @@ async function archiveHabit() {
 
 // ---------- setup ----------
 function showSetup(step) {
-  $('main').hidden = true; $('setup').hidden = false;
+  $('main').hidden = true; $('addBtn').hidden = true; $('setup').hidden = false;
   for (const s of ['stToken', 'stPick']) $(s).hidden = s !== step;
 }
 async function connect(e) {
@@ -236,13 +236,19 @@ async function connect(e) {
   $('connBtn').disabled = false;
 }
 async function createIn(pageId) {
-  $('pickMsg').textContent = 'Lege Datenbanken an …';
-  try { const ids = await makeClient(cfg.token).createDatabases(pageId); await finishSetup(cfg.token, ids); }
+  $('pickMsg').textContent = 'Suche in der Seite …';
+  try {
+    const c = makeClient(cfg.token);
+    const inPage = await c.findInPage(pageId);
+    if (inPage.habitDb && inPage.logDb) { await finishSetup(cfg.token, inPage); return; }
+    $('pickMsg').textContent = 'Lege Datenbanken an …';
+    await finishSetup(cfg.token, await c.createDatabases(pageId));
+  }
   catch (err) { $('pickMsg').textContent = 'Fehler: ' + err.message; }
 }
 async function finishSetup(token, ids) {
   cfg = { token, habitDb: ids.habitDb, logDb: ids.logDb }; await save('cfg', cfg);
-  notion = makeClient(token); $('setup').hidden = true; $('main').hidden = false; $('tokenIn').value = '';
+  notion = makeClient(token); $('setup').hidden = true; $('main').hidden = false; $('addBtn').hidden = false; $('tokenIn').value = '';
   render(); await sync();
 }
 
@@ -253,7 +259,7 @@ function bind() {
     const c = e.target.closest('.chk'); if (c) { const h = habits.find(x => x.id === c.dataset.id); setDone(c.dataset.id, sel, !isDone(h, sel)); return; }
     const ed = e.target.closest('[data-edit]'); if (ed) openEditor(habits.find(x => x.id === ed.dataset.edit));
   });
-  $('addBtn').addEventListener('click', () => openEditor(null));
+  $('addBtn').addEventListener('click', () => { if (notion) openEditor(null); });
   $('syncBtn').addEventListener('click', () => sync());
   $('fMode').addEventListener('change', modeUI);
   $('fDays').addEventListener('click', e => { const b = e.target.closest('.chip'); if (b) b.classList.toggle('on'); });
