@@ -43,10 +43,13 @@ jobs:
           GH_TOKEN: ${{ github.token }}
       - name: Save log for debugging
         if: always()
+        env:
+          GH_TOKEN: ${{ github.token }}
         run: |
           [ -f build.log ] || echo "build step did not run" > build.log
+          gh api repos/${{ github.repository }}/actions/runs/${{ github.run_id }}/jobs --jq '.jobs[].steps[] | "\(.name): \(.conclusion)"' > steps.txt 2>&1 || true
           git config user.name ci && git config user.email ci@users.noreply.github.com
           git fetch origin ci-logs:ci-logs 2>/dev/null || true
-          mkdir -p /tmp/l && cp build.log /tmp/l/build.log && echo "${{ job.status }} run ${{ github.run_number }} $(git rev-parse --short HEAD)" > /tmp/l/status.txt
+          mkdir -p /tmp/l && cp build.log steps.txt /tmp/l/ && echo "${{ job.status }} run ${{ github.run_number }} $(git rev-parse --short HEAD)" > /tmp/l/status.txt
           git switch --orphan ci-logs-new && git rm -rf . -q || true
-          cp /tmp/l/* . && git add build.log status.txt && git commit -qm "log run ${{ github.run_number }}" && git push -f origin ci-logs-new:ci-logs
+          cp /tmp/l/* . && git add build.log status.txt steps.txt && git commit -qm "log run ${{ github.run_number }}" && git push -f origin ci-logs-new:ci-logs
