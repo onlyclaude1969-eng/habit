@@ -75,6 +75,9 @@ input,select{width:100%;font:inherit;font-size:16px;padding:11px 12px;border-rad
 .setup ol{padding-left:20px}.setup li{display:list-item;border:0;padding:4px 0}
 .setup .note{font-size:14px;color:var(--mute)}
 .pagebtn{display:block;width:100%;text-align:left;border:0;background:var(--card);border-radius:12px;padding:14px;margin:8px 0;cursor:pointer;min-height:48px}
+.emojis{display:grid;grid-template-columns:repeat(8,minmax(0,1fr));gap:2px;margin-top:8px;max-height:132px;overflow-y:auto;background:var(--bg);border-radius:12px;padding:4px}
+.emojis button{border:0;background:none;font-size:22px;min-height:40px;border-radius:8px;cursor:pointer;padding:0}
+.emojis button.on{background:var(--acc)}
 .tabs{display:grid;grid-template-columns:1fr 1fr;background:var(--card);border-radius:14px;padding:4px;margin-bottom:14px}
 .tabs button{border:0;background:none;border-radius:10px;padding:10px;min-height:44px;font-weight:600;color:var(--mute);cursor:pointer}
 .tabs button.on{background:var(--acc);color:var(--bg)}
@@ -161,8 +164,9 @@ button:focus-visible,input:focus-visible,select:focus-visible{outline:3px solid 
     <h3 id="edTitle">Neu</h3>
     <div class="two">
       <div><label for="fName">Name</label><input id="fName" required maxlength="80"></div>
-      <div><label for="fIcon">Symbol</label><input id="fIcon" maxlength="4" placeholder="🙏"></div>
+      <div><label for="fIcon">Symbol</label><input id="fIcon" maxlength="16" placeholder="–"></div>
     </div>
+    <div class="emojis" id="fEmojis"></div>
     <div class="two">
       <div><label for="fArt">Art</label><select id="fArt"><option>Gewohnheit</option><option>Aufgabe</option></select></div>
       <div><label for="fTime">Uhrzeit</label><input id="fTime" type="time"></div>

@@ -280,10 +280,12 @@ async function reschedule() {
 }
 
 // ---------- editor ----------
+const EMOJIS = ['🙏','📖','✝️','⛪','🕯️','🎵','💊','💧','🧪','🩺','❤️','🫀','🏃','🚶','🥾','🚴','🏋️','🧘','🛌','😴','🥗','🍎','🫖','🚭','🌱','🌳','🪴','🐔','🐐','🐕','🧹','🧺','🔧','🚗','🔥','🧱','📚','✍️','🗣️','🇮🇹','💻','📧','💰','📞','👨‍👩‍👧','🤝','☀️','🌙','⏰','✅','⭐','🎯'];
 const HINT_NOTES = { Laut: 'Ton, Vibration und Pop-up oben auf dem Bildschirm.', Normal: 'Ton, nur in der Benachrichtigungsleiste.', Leise: 'Ohne Ton, nur in der Leiste.', Aus: 'Keine Erinnerung – nur in der Liste zum Abhaken.' };
 let editing = null;
 function openEditor(h) {
   editing = h ? { ...h } : { id: '', name: '', art: 'Gewohnheit', days: [...WEEKDAYS], time: '08:00', interval: 0, next: '', active: true, icon: '', order: habits.length + 1, hint: 'Laut' };
+  $('fEmojis').innerHTML = EMOJIS.map(e => `<button type="button" class="${editing.icon === e ? 'on' : ''}" data-emoji="${e}">${e}</button>`).join('');
   $('fHint').innerHTML = HINTS.map(x => `<button type="button" class="chip${(editing.hint || 'Laut') === x ? ' on' : ''}" data-hint="${x}">${x}</button>`).join('');
   $('edTitle').textContent = h ? 'Bearbeiten' : 'Neu';
   $('fName').value = editing.name; $('fIcon').value = editing.icon; $('fTime').value = editing.time;
@@ -372,6 +374,7 @@ function bind() {
   $('syncBtn').addEventListener('click', () => sync());
   $('fMode').addEventListener('change', modeUI);
   $('fDays').addEventListener('click', e => { const b = e.target.closest('.chip'); if (b) b.classList.toggle('on'); });
+  $('fEmojis').addEventListener('click', e => { const b = e.target.closest('[data-emoji]'); if (!b) return; $('fIcon').value = b.dataset.emoji; for (const x of $('fEmojis').children) x.classList.toggle('on', x === b); });
   $('fHint').addEventListener('click', e => { const b = e.target.closest('.chip'); if (!b) return; for (const x of $('fHint').children) x.classList.toggle('on', x === b); $('hintNote').textContent = HINT_NOTES[b.dataset.hint]; });
   $('edForm').addEventListener('submit', saveEditor);
   $('cancelBtn').addEventListener('click', () => $('editor').close());
