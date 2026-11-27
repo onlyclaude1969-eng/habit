@@ -20,18 +20,20 @@ jobs:
           distribution: temurin
           java-version: 21
       - uses: android-actions/setup-android@v3
-      - name: Build web + sync
-        run: |
-          npm ci
-          npm run sync
-      - name: Build APK
+      - name: Build web + APK
         env:
           BUILD_NUMBER: ${{ github.run_number }}
         run: |
-          cd android
-          chmod +x gradlew
-          ./gradlew assembleRelease --no-daemon --stacktrace 2>&1 | tee ../build.log
-          exit ${PIPESTATUS[0]}
+          set -o pipefail
+          {
+            set -ex
+            node -v; java -version
+            npm ci
+            npm run sync
+            cd android
+            chmod +x gradlew
+            ./gradlew assembleRelease --no-daemon --stacktrace
+          } 2>&1 | tee build.log
       - name: Publish release
         run: |
           cp android/app/build/outputs/apk/release/app-release.apk habit.apk
