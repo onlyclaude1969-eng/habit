@@ -19,7 +19,6 @@ jobs:
         with:
           distribution: temurin
           java-version: 21
-      - uses: android-actions/setup-android@v3
       - name: Build web + APK
         env:
           BUILD_NUMBER: ${{ github.run_number }}
@@ -27,7 +26,8 @@ jobs:
           set -o pipefail
           {
             set -ex
-            node -v; java -version
+            node -v; java -version; echo "ANDROID_HOME=$ANDROID_HOME"; ls $ANDROID_HOME/platforms $ANDROID_HOME/build-tools || true
+            yes | $ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager --licenses >/dev/null || true
             npm ci
             npm run sync
             cd android
