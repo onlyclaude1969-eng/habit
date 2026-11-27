@@ -1,0 +1,162 @@
+<!DOCTYPE html>
+<html lang="de">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Habit</title>
+<style>
+:root{color-scheme:light dark;
+--bg:light-dark(#eef3f7,#0e1419);--card:light-dark(#ffffff,#171f26);--ink:light-dark(#12202c,#e8eef3);
+--mute:light-dark(#5d6d7a,#93a3b0);--line:light-dark(#dbe4eb,#25313b);--done:light-dark(#1f8a5b,#3ec486);
+--doneBg:light-dark(#e3f4ec,#123224);--habit:light-dark(#b3307a,#e06aaf);--task:light-dark(#c2620c,#f0a050);
+--acc:light-dark(#1f4f7a,#8cc0ec);--err:light-dark(#b3261e,#f2b8b5)}
+*{box-sizing:border-box;min-width:0;-webkit-tap-highlight-color:transparent}
+[hidden]{display:none!important}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.5 system-ui,Roboto,sans-serif;overflow-x:clip}
+.wrap{max-width:560px;margin:0 auto;padding:calc(env(safe-area-inset-top) + 14px) 16px calc(env(safe-area-inset-bottom) + 96px)}
+button{font:inherit;color:inherit}
+header{display:flex;align-items:center;gap:14px;margin-bottom:14px}
+h1{font-size:30px;line-height:1.05;margin:0;font-weight:700}
+.sub{color:var(--mute);font-size:14px;margin-top:4px}
+.ring{flex:none;width:64px;height:64px;margin-left:auto;position:relative}
+.ring svg{width:100%;height:100%;transform:rotate(-90deg)}
+.ring b{position:absolute;inset:0;display:grid;place-items:center;font-size:15px}
+.icon{flex:none;width:44px;height:44px;border-radius:22px;border:0;background:var(--card);display:grid;place-items:center;cursor:pointer}
+.icon svg{width:22px;height:22px}
+.days{display:grid;grid-template-columns:repeat(7,minmax(0,1fr));gap:6px;margin-bottom:16px}
+.day{border:0;background:var(--card);border-radius:14px;padding:6px 0 8px;cursor:pointer;min-height:58px}
+.day small{display:block;font-size:13px;color:var(--mute)}
+.day span{font-size:18px;font-weight:600}
+.day.sel{background:var(--acc);color:var(--bg)}.day.sel small{color:inherit}
+.day i{display:block;width:6px;height:6px;border-radius:3px;margin:2px auto 0}
+.day i.full{background:var(--done)}
+ul{list-style:none;margin:0;padding:0;background:var(--card);border-radius:18px;overflow:hidden}
+li{display:grid;grid-template-columns:62px minmax(0,1fr) 52px;align-items:center;gap:8px;padding:10px 12px;border-top:1px solid var(--line)}
+li:first-child{border-top:0}
+li .t,li .info{background:none;border:0;padding:6px 0;text-align:left;cursor:pointer}
+.t{font-size:20px;font-weight:600;font-variant-numeric:tabular-nums;white-space:nowrap}
+.n{display:block;font-size:17px;font-weight:600}
+.m{display:block;font-size:13px;color:var(--mute)}
+.k{font-weight:600}.k.h{color:var(--habit)}.k.a{color:var(--task)}
+.chk{width:48px;height:48px;border-radius:24px;border:2px solid var(--line);background:transparent;cursor:pointer;display:grid;place-items:center;color:transparent;transition:background .2s}
+.chk svg{width:22px;height:22px}
+li.ok .chk{background:var(--doneBg);border-color:var(--done);color:var(--done)}
+li.ok .n{color:var(--mute)}
+.empty{padding:22px;text-align:center;color:var(--mute);display:block}
+h2{font-size:17px;margin:24px 4px 10px}
+.grid,.later{background:var(--card);border-radius:18px;padding:10px 14px}
+.row{display:grid;grid-template-columns:minmax(0,1fr) repeat(7,20px) 34px;gap:5px;align-items:center;padding:6px 0;font-size:14px}
+.row .nm{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.dot{width:20px;height:20px;border-radius:10px;background:var(--line)}
+.dot.y{background:var(--done)}.dot.x{background:transparent}
+.row .st{text-align:right;font-variant-numeric:tabular-nums;color:var(--mute)}
+.row2{display:flex;justify-content:space-between;gap:10px;padding:6px 0;font-size:15px}.row2 span:last-child{color:var(--mute);white-space:nowrap}
+.fab{position:fixed;right:20px;bottom:calc(env(safe-area-inset-bottom) + 20px);width:60px;height:60px;border-radius:20px;border:0;background:var(--acc);color:var(--bg);font-size:32px;line-height:1;cursor:pointer;box-shadow:0 6px 18px rgb(0 0 0/.25)}
+.warn{background:var(--card);border-left:4px solid var(--task);border-radius:12px;padding:12px 14px;margin-bottom:14px;font-size:15px}
+.warn button{margin-top:8px}
+.toast{position:fixed;left:16px;right:16px;bottom:calc(env(safe-area-inset-bottom) + 92px);margin:auto;max-width:520px;background:var(--ink);color:var(--bg);padding:12px 16px;border-radius:12px;font-size:15px;opacity:0;transform:translateY(10px);transition:.25s;pointer-events:none}
+.toast.show{opacity:1;transform:none}.toast.err{background:var(--err);color:#1b0b0a}
+dialog{border:0;border-radius:20px;padding:20px;width:min(520px,calc(100vw - 24px));background:var(--card);color:var(--ink)}
+dialog::backdrop{background:rgb(0 0 0/.45)}
+dialog h3{margin:0 0 14px;font-size:22px}
+label{display:block;font-size:14px;color:var(--mute);margin:12px 0 4px}
+input,select{width:100%;font:inherit;font-size:16px;padding:11px 12px;border-radius:12px;border:1px solid var(--line);background:var(--bg);color:var(--ink);min-height:46px}
+.two{display:grid;grid-template-columns:minmax(0,1fr) 124px;gap:10px}
+.chips{display:flex;flex-wrap:wrap;gap:6px}
+.chip{border:1px solid var(--line);background:var(--bg);border-radius:20px;padding:8px 12px;min-width:46px;min-height:42px;cursor:pointer}
+.chip.on{background:var(--acc);color:var(--bg);border-color:var(--acc)}
+.btns{display:flex;flex-wrap:wrap;gap:10px;margin-top:20px}
+.btn{border:0;border-radius:12px;padding:12px 18px;min-height:46px;cursor:pointer;background:var(--line)}
+.btn.pri{background:var(--acc);color:var(--bg);font-weight:600}
+.btn.del{background:none;color:var(--err);margin-right:auto;padding-left:0}
+.setup{max-width:520px;margin:0 auto;padding:calc(env(safe-area-inset-top) + 28px) 20px 40px}
+.setup h1{margin-bottom:10px}
+.setup ol{padding-left:20px}.setup li{display:list-item;border:0;padding:4px 0}
+.setup .note{font-size:14px;color:var(--mute)}
+.pagebtn{display:block;width:100%;text-align:left;border:0;background:var(--card);border-radius:12px;padding:14px;margin:8px 0;cursor:pointer;min-height:48px}
+code{background:var(--card);padding:1px 5px;border-radius:5px;overflow-wrap:anywhere}
+button:focus-visible,input:focus-visible,select:focus-visible{outline:3px solid var(--acc);outline-offset:2px}
+@media (prefers-reduced-motion:reduce){.chk,.toast{transition:none}}
+</style>
+</head>
+<body>
+<section class="setup" id="setup" hidden>
+  <div id="stToken">
+    <h1>Mit Notion verbinden</h1>
+    <p>Die App speichert alles in deinem eigenen Notion. Dafür braucht sie einen Schlüssel, der nur auf diesem Handy bleibt.</p>
+    <ol>
+      <li>Öffne <code>notion.so/profile/integrations</code> im Browser.</li>
+      <li><b>Neue Integration</b> → Name „Habit“, Typ <b>Intern</b> → speichern.</li>
+      <li>Den <b>Internal Integration Secret</b> kopieren (beginnt mit <code>ntn_</code>).</li>
+      <li>In Notion die Seite öffnen, unter der deine Gewohnheiten liegen sollen → <b>•••</b> → <b>Verbindungen</b> → „Habit“ hinzufügen.</li>
+    </ol>
+    <form id="tokenForm">
+      <label for="tokenIn">Notion-Schlüssel</label>
+      <input id="tokenIn" type="password" autocomplete="off" placeholder="ntn_…">
+      <div class="btns"><button class="btn pri" id="connBtn" type="submit">Verbinden</button></div>
+    </form>
+    <p class="note" id="setupMsg"></p>
+    <p class="note">Gibt es schon Datenbanken namens „Gewohnheiten“ und „Habit-Log“, nutzt die App diese. Sonst legt sie sie an.</p>
+  </div>
+  <div id="stPick" hidden>
+    <h1>Wo anlegen?</h1>
+    <p>Keine Habit-Datenbanken gefunden. Wähle die Seite, unter der die App sie anlegen soll:</p>
+    <div id="pages"></div>
+    <p class="note" id="pickMsg"></p>
+    <button class="btn" id="backBtn" type="button">Zurück</button>
+  </div>
+</section>
+
+<main class="wrap" id="main" hidden>
+  <header>
+    <div><h1 id="title">Heute</h1><div class="sub" id="sub"></div></div>
+    <div class="ring" aria-hidden="true"><svg viewBox="0 0 36 36"><circle cx="18" cy="18" r="15.5" fill="none" stroke="var(--line)" stroke-width="4"/><circle id="arc" cx="18" cy="18" r="15.5" fill="none" stroke="var(--done)" stroke-width="4" stroke-linecap="round" stroke-dasharray="0 100" pathLength="100"/></svg><b id="pct">–</b></div>
+    <button class="icon" id="syncBtn" aria-label="Mit Notion abgleichen"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><path d="M20 12a8 8 0 0 1-14 5.3M4 12a8 8 0 0 1 14-5.3"/><path d="M18 3v4h-4M6 21v-4h4"/></svg></button>
+    <button class="icon" id="settingsBtn" aria-label="Einstellungen"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><path d="M4 7h10M18 7h2M4 17h2M10 17h10"/><circle cx="16" cy="7" r="2"/><circle cx="8" cy="17" r="2"/></svg></button>
+  </header>
+  <div class="warn" id="permWarn" hidden>Benachrichtigungen sind aus. Ohne sie gibt es keine Erinnerungen.<br><button class="btn" id="permBtn" type="button">Erlauben</button></div>
+  <nav class="days" id="days" aria-label="Tag wählen"></nav>
+  <ul id="list"></ul>
+  <div id="laterBox" hidden><h2>Fällig in Abständen</h2><div class="later" id="later"></div></div>
+  <h2>Letzte 7 Tage · Serie</h2>
+  <div class="grid" id="grid"></div>
+</main>
+<button class="fab" id="addBtn" aria-label="Neue Gewohnheit">+</button>
+<div class="toast" id="toast" role="status"></div>
+
+<dialog id="editor">
+  <form id="edForm">
+    <h3 id="edTitle">Neu</h3>
+    <div class="two">
+      <div><label for="fName">Name</label><input id="fName" required maxlength="80"></div>
+      <div><label for="fIcon">Symbol</label><input id="fIcon" maxlength="4" placeholder="🙏"></div>
+    </div>
+    <div class="two">
+      <div><label for="fArt">Art</label><select id="fArt"><option>Gewohnheit</option><option>Aufgabe</option></select></div>
+      <div><label for="fTime">Uhrzeit</label><input id="fTime" type="time"></div>
+    </div>
+    <label for="fMode">Wiederholung</label>
+    <select id="fMode"><option value="days">An bestimmten Wochentagen</option><option value="interval">Alle X Tage (ab letztem Abhaken)</option></select>
+    <div id="daysBox"><label>Tage</label><div class="chips" id="fDays"></div></div>
+    <div id="intBox" hidden class="two">
+      <div><label for="fNext">Nächstes Mal</label><input id="fNext" type="date"></div>
+      <div><label for="fInterval">Tage</label><input id="fInterval" type="number" min="1" inputmode="numeric"></div>
+    </div>
+    <div class="btns">
+      <button class="btn del" id="delBtn" type="button">Entfernen</button>
+      <button class="btn" id="cancelBtn" type="button">Abbrechen</button>
+      <button class="btn pri" id="saveBtn" type="submit">Speichern</button>
+    </div>
+  </form>
+</dialog>
+
+<dialog id="settings">
+  <h3>Einstellungen</h3>
+  <p id="setInfo" class="sub"></p>
+  <p class="sub">Gewohnheiten werden in Notion gespeichert (Datenbanken „Gewohnheiten“ und „Habit-Log“). Erinnerungen plant die App 14 Tage im Voraus – öffne sie also mindestens alle zwei Wochen.</p>
+  <p class="sub">Kommen Erinnerungen verspätet? Android-Einstellungen → Apps → Habit → Akku → „Nicht eingeschränkt“.</p>
+  <div class="btns"><button class="btn del" id="logoutBtn" type="button">Notion trennen</button><button class="btn pri" id="closeSet" type="button">Fertig</button></div>
+</dialog>
+<script src="app.js"></script>
+</body>
+</html>

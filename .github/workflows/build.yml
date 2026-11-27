@@ -1,0 +1,50 @@
+name: Build APK
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+permissions:
+  contents: write
+concurrency: build
+jobs:
+  apk:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 21
+      - uses: android-actions/setup-android@v3
+      - name: Build web + sync
+        run: |
+          npm ci
+          npm run sync
+      - name: Build APK
+        env:
+          BUILD_NUMBER: ${{ github.run_number }}
+        run: |
+          cd android
+          chmod +x gradlew
+          ./gradlew assembleRelease --no-daemon --stacktrace 2>&1 | tee ../build.log
+          exit ${PIPESTATUS[0]}
+      - name: Publish release
+        run: |
+          cp android/app/build/outputs/apk/release/app-release.apk habit.apk
+          gh release delete latest --yes --cleanup-tag || true
+          gh release create latest habit.apk --title "Habit 1.0.${{ github.run_number }}" --notes "Neueste Version. Auf dem Handy herunterladen und installieren." --latest
+        env:
+          GH_TOKEN: ${{ github.token }}
+      - name: Save log for debugging
+        if: always()
+        run: |
+          [ -f build.log ] || echo "build step did not run" > build.log
+          git config user.name ci && git config user.email ci@users.noreply.github.com
+          git fetch origin ci-logs:ci-logs 2>/dev/null || true
+          mkdir -p /tmp/l && cp build.log /tmp/l/build.log && echo "${{ job.status }} run ${{ github.run_number }} $(git rev-parse --short HEAD)" > /tmp/l/status.txt
+          git switch --orphan ci-logs-new && git rm -rf . -q || true
+          cp /tmp/l/* . && git add build.log status.txt && git commit -qm "log run ${{ github.run_number }}" && git push -f origin ci-logs-new:ci-logs

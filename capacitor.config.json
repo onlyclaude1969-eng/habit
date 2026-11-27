@@ -1,0 +1,9 @@
+{
+  "appId": "com.onlyclaude.habit",
+  "appName": "Habit",
+  "webDir": "www",
+  "plugins": {
+    "CapacitorHttp": { "enabled": true },
+    "LocalNotifications": { "smallIcon": "ic_stat_habit", "iconColor": "#1F8A5B" }
+  }
+}

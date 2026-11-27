@@ -1,0 +1,32 @@
+{
+  "name": "habit",
+  "version": "1.0.0",
+  "description": "Habit tracker for Android that stores everything in your own Notion",
+  "scripts": {
+    "build": "esbuild src/app.js --bundle --format=iife --target=es2020 --outfile=www/app.js",
+    "sync": "npm run build && npx cap sync android"
+  },
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/onlyclaude1969-eng/habit.git"
+  },
+  "keywords": [],
+  "author": "",
+  "license": "ISC",
+  "bugs": {
+    "url": "https://github.com/onlyclaude1969-eng/habit/issues"
+  },
+  "homepage": "https://github.com/onlyclaude1969-eng/habit#readme",
+  "dependencies": {
+    "@capacitor/android": "^8.6.3",
+    "@capacitor/app": "^8.1.2",
+    "@capacitor/core": "^8.6.3",
+    "@capacitor/local-notifications": "^8.3.1",
+    "@capacitor/preferences": "^8.0.1"
+  },
+  "devDependencies": {
+    "@capacitor/cli": "^8.6.3",
+    "esbuild": "^0.28.2"
+  },
+  "private": true
+}
