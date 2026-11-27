@@ -142,6 +142,8 @@ button:focus-visible,input:focus-visible,select:focus-visible{outline:3px solid 
       <div><label for="fNext">Nächstes Mal</label><input id="fNext" type="date"></div>
       <div><label for="fInterval">Tage</label><input id="fInterval" type="number" min="1" inputmode="numeric"></div>
     </div>
+    <label>Erinnerung</label><div class="chips" id="fHint"></div>
+    <p class="sub" id="hintNote"></p>
     <div class="btns">
       <button class="btn del" id="delBtn" type="button">Entfernen</button>
       <button class="btn" id="cancelBtn" type="button">Abbrechen</button>
@@ -154,6 +156,7 @@ button:focus-visible,input:focus-visible,select:focus-visible{outline:3px solid 
   <h3>Einstellungen</h3>
   <p id="setInfo" class="sub"></p>
   <p class="sub">Gewohnheiten werden in Notion gespeichert (Datenbanken „Gewohnheiten“ und „Habit-Log“). Erinnerungen plant die App 14 Tage im Voraus – öffne sie also mindestens alle zwei Wochen.</p>
+  <p class="sub">Wie laut jede Gewohnheit erinnert, stellst du beim Bearbeiten unter „Erinnerung“ ein. Ton und Vibration der Stufen lassen sich zusätzlich in Android ändern (Apps → Habit → Benachrichtigungen).</p>
   <p class="sub">Kommen Erinnerungen verspätet? Android-Einstellungen → Apps → Habit → Akku → „Nicht eingeschränkt“.</p>
   <div class="btns"><button class="btn del" id="logoutBtn" type="button">Notion trennen</button><button class="btn pri" id="closeSet" type="button">Fertig</button></div>
 </dialog>

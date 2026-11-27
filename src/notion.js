@@ -6,6 +6,8 @@ const VERSION = '2022-06-28';
 export const HABIT_DB_TITLE = 'Gewohnheiten';
 export const LOG_DB_TITLE = 'Habit-Log';
 export const WEEKDAYS = ['Mo', 'Di', 'Mi', 'Do', 'Fr', 'Sa', 'So'];
+export const HINTS = ['Laut', 'Normal', 'Leise', 'Aus'];
+const HINT_OPTIONS = [{ name: 'Laut', color: 'red' }, { name: 'Normal', color: 'blue' }, { name: 'Leise', color: 'gray' }, { name: 'Aus', color: 'default' }];
 
 export class NotionError extends Error {
   constructor(status, code, message) { super(message); this.status = status; this.code = code; }
@@ -54,8 +56,10 @@ export function makeClient(token) {
       active: !!(P.Aktiv && P.Aktiv.checkbox),
       icon: txt(P.Symbol && P.Symbol.rich_text).trim(),
       order: (P.Reihenfolge && P.Reihenfolge.number) || 0,
+      hint: (P.Hinweis && P.Hinweis.select && P.Hinweis.select.name) || 'Laut',
     };
   }
+  let hasHint = true;
 
   function habitProps(h) {
     return {
@@ -68,6 +72,7 @@ export function makeClient(token) {
       Aktiv: { checkbox: h.active !== false },
       Symbol: { rich_text: rt(h.icon) },
       Reihenfolge: { number: Number(h.order) || 0 },
+      ...(hasHint ? { Hinweis: { select: { name: h.hint || 'Laut' } } } : {}),
     };
   }
 
@@ -130,6 +135,7 @@ export function makeClient(token) {
           Aktiv: { checkbox: {} },
           Symbol: { rich_text: {} },
           Reihenfolge: { number: {} },
+          Hinweis: { select: { options: HINT_OPTIONS } },
         },
       });
       const log = await req('POST', '/databases', {
@@ -143,6 +149,16 @@ export function makeClient(token) {
         },
       });
       return { habitDb: habit.id, logDb: log.id };
+    },
+
+    // Adds the "Hinweis" column to databases created before it existed.
+    async ensureSchema(dbId) {
+      try {
+        const db = await req('GET', `/databases/${dbId}`);
+        if (db.properties && db.properties.Hinweis) { hasHint = true; return; }
+        await req('PATCH', `/databases/${dbId}`, { properties: { Hinweis: { select: { options: HINT_OPTIONS } } } });
+        hasHint = true;
+      } catch (e) { if (e.code === 'offline') throw e; hasHint = false; }
     },
 
     async habits(dbId) { return (await queryAll(dbId)).filter(p => !p.archived && !p.in_trash).map(parseHabit); },
