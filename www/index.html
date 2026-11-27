@@ -78,6 +78,20 @@ input,select{width:100%;font:inherit;font-size:16px;padding:11px 12px;border-rad
 .emojis{display:grid;grid-template-columns:repeat(8,minmax(0,1fr));gap:2px;margin-top:8px;max-height:132px;overflow-y:auto;background:var(--bg);border-radius:12px;padding:4px}
 .emojis button{border:0;background:none;font-size:22px;min-height:40px;border-radius:8px;cursor:pointer;padding:0}
 .emojis button.on{background:var(--acc)}
+.occs{display:grid;gap:8px;margin-bottom:12px}
+.occ{display:grid;grid-template-columns:44px minmax(0,1fr) 20px;align-items:center;gap:10px;width:100%;text-align:left;border:0;border-left:5px solid var(--task);background:var(--card);border-radius:16px;padding:12px 14px;cursor:pointer}
+.occ.clear{border-left-color:var(--done)}
+.occ .oi{font-size:26px;text-align:center}.occ b{display:block;font-size:17px}.occ small{display:block;color:var(--mute);font-size:14px}.occ .arr{font-size:24px;color:var(--mute)}
+.items{background:var(--bg);margin:10px 0}
+.items li.it{grid-template-columns:44px minmax(0,1fr) 40px;padding:6px 10px}
+.items li.it small{color:var(--mute);font-size:12px;white-space:nowrap}
+.items li.it.ok span{color:var(--mute);text-decoration:line-through}
+.chk.sm{width:40px;height:40px}
+.x{border:0;background:none;font-size:22px;color:var(--mute);min-height:40px;cursor:pointer}
+.addrow{display:grid;grid-template-columns:minmax(0,1fr) auto 52px;gap:8px;align-items:center}
+.addrow .btn{padding:0;font-size:24px}
+.keep{display:flex;align-items:center;gap:6px;font-size:14px;color:var(--mute);margin:8px 0;white-space:nowrap}
+.keep input{width:20px;height:20px;min-height:0}
 .tabs{display:grid;grid-template-columns:1fr 1fr;background:var(--card);border-radius:14px;padding:4px;margin-bottom:14px}
 .tabs button{border:0;background:none;border-radius:10px;padding:10px;min-height:44px;font-weight:600;color:var(--mute);cursor:pointer}
 .tabs button.on{background:var(--acc);color:var(--bg)}
@@ -145,12 +159,14 @@ button:focus-visible,input:focus-visible,select:focus-visible{outline:3px solid 
   <div class="warn" id="permWarn" hidden>Benachrichtigungen sind aus. Ohne sie gibt es keine Erinnerungen.<br><button class="btn" id="permBtn" type="button">Erlauben</button></div>
   <div id="todayView">
   <nav class="days" id="days" aria-label="Tag wählen"></nav>
+  <div id="occ" class="occs"></div>
   <ul id="list"></ul>
   <div id="laterBox" hidden><h2>Fällig in Abständen</h2><div class="later" id="later"></div></div>
   <h2>Letzte 7 Tage · Serie</h2>
   <div class="grid" id="grid"></div>
   </div>
   <div id="allView" hidden>
+    <div id="occAllBox" hidden><h2 style="margin-top:0">Anlässe</h2><div id="occAll" class="occs"></div><h2>Gewohnheiten & Aufgaben</h2></div>
     <ul id="allList"></ul>
     <div id="pausedBox" hidden><h2>Pausiert</h2><ul id="pausedList"></ul></div>
     <p class="note2"><span id="histNote"></span> · <button class="link" id="histBtn" type="button">neu laden</button></p>
@@ -168,11 +184,12 @@ button:focus-visible,input:focus-visible,select:focus-visible{outline:3px solid 
     </div>
     <div class="emojis" id="fEmojis"></div>
     <div class="two">
-      <div><label for="fArt">Art</label><select id="fArt"><option>Gewohnheit</option><option>Aufgabe</option></select></div>
+      <div><label for="fArt">Art</label><select id="fArt"><option>Gewohnheit</option><option>Aufgabe</option><option>Anlass</option></select></div>
       <div><label for="fTime">Uhrzeit</label><input id="fTime" type="time"></div>
     </div>
-    <label for="fMode">Wiederholung</label>
-    <select id="fMode"><option value="days">An bestimmten Wochentagen</option><option value="interval">Alle X Tage (ab letztem Abhaken)</option></select>
+    <p class="sub" id="anlassNote" hidden>Ein Anlass sammelt, was du nicht vergessen darfst (z. B. Gemeinde, GJU, Baumarkt). Wähle die Tage und die Uhrzeit für die Erinnerung – ohne Tage gibt es keine Erinnerung.</p>
+    <div id="modeBox"><label for="fMode">Wiederholung</label>
+    <select id="fMode"><option value="days">An bestimmten Wochentagen</option><option value="interval">Alle X Tage (ab letztem Abhaken)</option></select></div>
     <div id="daysBox"><label>Tage</label><div class="chips" id="fDays"></div></div>
     <div id="intBox" hidden class="two">
       <div><label for="fNext">Nächstes Mal</label><input id="fNext" type="date"></div>
@@ -185,6 +202,29 @@ button:focus-visible,input:focus-visible,select:focus-visible{outline:3px solid 
       <button class="btn" id="cancelBtn" type="button">Abbrechen</button>
       <button class="btn pri" id="saveBtn" type="submit">Speichern</button>
     </div>
+  </form>
+</dialog>
+
+<dialog id="listDlg">
+  <h3 id="lTitle"></h3>
+  <p class="sub" id="lSub"></p>
+  <ul id="lItems" class="items"></ul>
+  <form id="lForm" class="addrow">
+    <input id="lText" placeholder="Nicht vergessen …" autocomplete="off">
+    <label class="keep"><input type="checkbox" id="lKeep"> jedes Mal</label>
+    <button class="btn pri" type="submit">+</button>
+  </form>
+  <div class="btns"><button class="btn" id="lEdit" type="button">Anlass bearbeiten</button><button class="btn pri" id="lClose" type="button">Fertig</button></div>
+</dialog>
+
+<dialog id="capture">
+  <form id="cForm">
+    <h3>Merken für …</h3>
+    <div class="chips" id="cWhich"></div>
+    <label for="cText">Was?</label>
+    <input id="cText" placeholder="z. B. Salim 2 JOD geben" autocomplete="off">
+    <label class="keep"><input type="checkbox" id="cKeep"> jedes Mal (z. B. Bibel mitnehmen)</label>
+    <div class="btns"><button class="btn del" id="cNew" type="button">Neue Gewohnheit / Anlass</button><button class="btn" id="cCancel" type="button">Abbrechen</button><button class="btn pri" type="submit">Merken</button></div>
   </form>
 </dialog>
 

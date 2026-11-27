@@ -5,6 +5,7 @@ const VERSION = '2022-06-28';
 
 export const HABIT_DB_TITLE = 'Gewohnheiten';
 export const LOG_DB_TITLE = 'Habit-Log';
+export const LIST_DB_TITLE = 'Anlass-Liste';
 export const WEEKDAYS = ['Mo', 'Di', 'Mi', 'Do', 'Fr', 'Sa', 'So'];
 export const HINTS = ['Laut', 'Normal', 'Leise', 'Aus'];
 const HINT_OPTIONS = [{ name: 'Laut', color: 'red' }, { name: 'Normal', color: 'blue' }, { name: 'Leise', color: 'gray' }, { name: 'Aus', color: 'default' }];
@@ -160,6 +161,45 @@ export function makeClient(token) {
         hasHint = true;
       } catch (e) { if (e.code === 'offline') throw e; hasHint = false; }
     },
+
+    // ---- Anlässe: things to remember/bring for an occasion ----
+    async ensureListDb(habitDbId) {
+      const r = await req('POST', '/search', { query: LIST_DB_TITLE, filter: { property: 'object', value: 'database' }, page_size: 20 });
+      const hit = (r.results || []).find(d => txt(d.title).trim() === LIST_DB_TITLE);
+      if (hit) return hit.id;
+      const db = await req('GET', `/databases/${habitDbId}`);
+      if (!db.parent || db.parent.type !== 'page_id') throw new NotionError(0, 'no_parent', 'Kein Platz für die Anlass-Liste gefunden');
+      const made = await req('POST', '/databases', {
+        parent: { type: 'page_id', page_id: db.parent.page_id },
+        title: rt(LIST_DB_TITLE),
+        properties: {
+          Eintrag: { title: {} },
+          Anlass: { relation: { database_id: habitDbId, type: 'single_property', single_property: {} } },
+          Erledigt: { checkbox: {} },
+          'Erledigt am': { date: {} },
+          Dauerhaft: { checkbox: {} },
+        },
+      });
+      return made.id;
+    },
+    async listItems(dbId) {
+      return (await queryAll(dbId)).filter(p => !p.archived && !p.in_trash).map(p => {
+        const P = p.properties || {};
+        const rel = P.Anlass && P.Anlass.relation && P.Anlass.relation[0];
+        return {
+          id: p.id.replace(/-/g, ''),
+          aid: rel ? rel.id.replace(/-/g, '') : '',
+          text: txt(P.Eintrag && P.Eintrag.title),
+          done: !!(P.Erledigt && P.Erledigt.checkbox),
+          doneAt: (P['Erledigt am'] && P['Erledigt am'].date && P['Erledigt am'].date.start || '').slice(0, 10),
+          keep: !!(P.Dauerhaft && P.Dauerhaft.checkbox),
+        };
+      }).filter(i => i.aid);
+    },
+    createItem: (dbId, aid, text, keep) => req('POST', '/pages', { parent: { database_id: dbId }, properties: {
+      Eintrag: { title: rt(text) }, Anlass: { relation: [{ id: aid }] }, Dauerhaft: { checkbox: !!keep }, Erledigt: { checkbox: false } } }).then(p => p.id.replace(/-/g, '')),
+    setItem: (id, done, doneAt) => req('PATCH', `/pages/${id}`, { properties: { Erledigt: { checkbox: done }, 'Erledigt am': { date: doneAt ? { start: doneAt } : null } } }),
+    removeItem: (id) => req('PATCH', `/pages/${id}`, { archived: true }),
 
     async habits(dbId) { return (await queryAll(dbId)).filter(p => !p.archived && !p.in_trash).map(parseHabit); },
     createHabit: (dbId, h) => req('POST', '/pages', { parent: { database_id: dbId }, properties: habitProps(h) }).then(parseHabit),

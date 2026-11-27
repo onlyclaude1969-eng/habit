@@ -21,7 +21,7 @@ async function save(key, val) { try { await Preferences.set({ key, value: JSON.s
 
 // ---------- state ----------
 let cfg = { token: '', habitDb: '', logDb: '' };
-let habits = [], log = {}, queue = {}, slots = {}, history = {}, histAt = 0, view = 'today';
+let habits = [], log = {}, queue = {}, slots = {}, history = {}, histAt = 0, view = 'today', items = [];
 let sel = todayIso(), notion = null, syncing = false, lastSync = 0, schemaOk = false;
 const CHANNELS = { Laut: { id: 'h_laut', name: 'Laut (Ton + Pop-up)', importance: 5 }, Normal: { id: 'h_normal', name: 'Normal (Ton)', importance: 3 }, Leise: { id: 'h_leise', name: 'Leise (ohne Ton)', importance: 2 } };
 
@@ -42,7 +42,13 @@ function streak(h) {
   for (let i = 0; i < 120; i++) { if (!dueOn(h, d)) { d = addDays(d, -1); continue; } if (!isDone(h, d)) break; n++; d = addDays(d, -1); }
   return n;
 }
-const sorted = () => habits.filter(h => h.active).sort((a, b) => (a.time || '99').localeCompare(b.time || '99') || a.order - b.order);
+const isAnlass = h => h.art === 'Anlass';
+const anlaesse = () => habits.filter(h => h.active && isAnlass(h)).sort((a, b) => (a.time || '99').localeCompare(b.time || '99') || a.name.localeCompare(b.name));
+// open items for an occasion on a given date (permanent items reset every time)
+const openItems = (aid, d) => items.filter(i => i.aid === aid && (i.keep ? i.doneAt !== d : !i.done));
+const shownItems = (aid, d) => items.filter(i => i.aid === aid && (!i.done || i.doneAt === d || (i.keep)));
+const sortedAll = () => habits.filter(h => h.active).sort((a, b) => (a.time || '99').localeCompare(b.time || '99') || a.order - b.order);
+const sorted = () => sortedAll().filter(h => !isAnlass(h));
 
 // ---------- statistics ----------
 // All done dates of a habit: full history from Notion, overridden by the fresher recent log.
@@ -77,6 +83,9 @@ function renderAll() {
   $('title').textContent = 'Alle';
   $('sub').textContent = sorted().length + ' aktiv' + (habits.some(h => !h.active) ? ' · ' + habits.filter(h => !h.active).length + ' pausiert' : '');
   $('ring').hidden = true;
+  $('occAll').innerHTML = anlaesse().map(a => { const n = openItems(a.id, todayIso()).length;
+    return `<button class="occ${n ? '' : ' clear'}" data-list="${a.id}"><span class="oi">${esc(a.icon || '📌')}</span><span><b>${esc(a.name)}</b><small>${a.days.length ? esc((a.days.length === 7 ? 'täglich' : a.days.join(' · ')) + (a.time ? ' · ' + a.time : '')) : 'ohne festen Tag'} · ${n ? n + ' offen' : 'nichts offen'}</small></span><span class="arr">›</span></button>`; }).join('');
+  $('occAllBox').hidden = !anlaesse().length;
   const act = sorted(), paused = habits.filter(h => !h.active).sort((a, b) => a.name.localeCompare(b.name));
   const card = h => { const st = stats(h);
     const nums = h.interval
@@ -153,14 +162,17 @@ function render() {
   }
   $('days').innerHTML = s;
 
-  const items = sorted().filter(h => dueOn(h, sel)), done = items.filter(h => isDone(h, sel)).length;
-  const p = items.length ? Math.round(done / items.length * 100) : 0;
+  const todays = sorted().filter(h => dueOn(h, sel)), done = todays.filter(h => isDone(h, sel)).length;
+  const p = todays.length ? Math.round(done / todays.length * 100) : 0;
   $('arc').setAttribute('stroke-dasharray', p + ' 100');
-  $('pct').textContent = items.length ? done + '/' + items.length : '–';
+  $('pct').textContent = todays.length ? done + '/' + todays.length : '–';
   const pending = Object.keys(queue).length;
-  $('sub').textContent = (items.length ? (done === items.length ? 'Alles erledigt' : (items.length - done) + ' offen') : 'Nichts fällig')
+  $('sub').textContent = (todays.length ? (done === todays.length ? 'Alles erledigt' : (todays.length - done) + ' offen') : 'Nichts fällig')
     + (pending ? ' · ' + pending + ' noch nicht gespeichert' : '');
-  $('list').innerHTML = items.length ? items.map(h => {
+  const occ = anlaesse().filter(a => a.days.includes(wd(sel)));
+  $('occ').innerHTML = occ.map(a => { const n = openItems(a.id, sel).length;
+    return `<button class="occ${n ? '' : ' clear'}" data-list="${a.id}"><span class="oi">${esc(a.icon || '📌')}</span><span><b>${esc(a.name)}</b><small>${esc(a.time || '')}${n ? ' · ' + n + ' nicht vergessen' : ' · nichts offen'}</small></span><span class="arr">›</span></button>`; }).join('');
+  $('list').innerHTML = todays.length ? todays.map(h => {
     const ok = isDone(h, sel);
     const extra = h.interval ? 'alle ' + h.interval + ' Tage' : (h.days.length === 7 ? 'täglich' : h.days.join(' · '));
     return `<li class="${ok ? 'ok' : ''}"><button class="t" data-edit="${h.id}">${esc(h.time || '–')}</button>
@@ -177,7 +189,7 @@ function render() {
 }
 
 // ---------- sync ----------
-async function persist() { await save('habits', habits); await save('log', log); await save('queue', queue); await save('slots', slots); }
+async function persist() { await save('items', items); await save('habits', habits); await save('log', log); await save('queue', queue); await save('slots', slots); }
 
 async function flush() {
   for (const key of Object.keys(queue)) {
@@ -197,6 +209,10 @@ async function sync(quiet) {
     await flush();
     const [hs, lg] = await Promise.all([notion.habits(cfg.habitDb), notion.log(cfg.logDb, addDays(todayIso(), -120))]);
     habits = hs;
+    try {
+      if (!cfg.listDb) { cfg.listDb = await notion.ensureListDb(cfg.habitDb); await save('cfg', cfg); }
+      items = await notion.listItems(cfg.listDb);
+    } catch (e) { if (e.code === 'offline') throw e; console.warn('Anlass-Liste', e); }
     for (const k of Object.keys(queue)) { lg[k] = { id: (lg[k] && lg[k].id) || (log[k] && log[k].id) || '', done: queue[k] }; }
     log = lg; lastSync = Date.now();
     await persist(); render(); await reschedule();
@@ -231,7 +247,7 @@ async function setupNotifications() {
   try {
     for (const c of Object.values(CHANNELS)) await LocalNotifications.createChannel({ ...c, visibility: 1, vibration: c.importance >= 3 });
     try { await LocalNotifications.deleteChannel({ id: 'habits' }); } catch (e) { }
-    await LocalNotifications.registerActionTypes({ types: [{ id: 'HABIT', actions: [{ id: 'done', title: 'Erledigt ✓' }, { id: 'snooze', title: 'In 15 Min.' }] }] });
+    await LocalNotifications.registerActionTypes({ types: [{ id: 'HABIT', actions: [{ id: 'done', title: 'Erledigt ✓' }, { id: 'snooze', title: 'In 15 Min.' }] }, { id: 'ANLASS', actions: [{ id: 'snooze', title: 'In 15 Min.' }] }] });
     await LocalNotifications.addListener('localNotificationActionPerformed', async ev => {
       const x = (ev.notification && ev.notification.extra) || {};
       if (!x.hid) return;
@@ -239,7 +255,7 @@ async function setupNotifications() {
       else if (ev.actionId === 'snooze') {
         await LocalNotifications.schedule({ notifications: [{ ...ev.notification, id: notifId(x.hid, x.date) + 50, schedule: { at: new Date(Date.now() + 15 * 60e3), allowWhileIdle: true } }] });
         toast('Erinnere in 15 Minuten');
-      } else { sel = x.date; render(); }
+      } else { sel = x.date; if (view !== 'today') setView('today'); render(); if (x.aid) openList(x.aid); }
     });
   } catch (e) { console.warn(e); }
 }
@@ -274,9 +290,65 @@ async function reschedule() {
           channelId: (CHANNELS[h.hint] || CHANNELS.Laut).id, actionTypeId: 'HABIT', extra: { hid: h.id, date: d }, smallIcon: 'ic_stat_habit', schedule: { at, allowWhileIdle: true } });
       }
     }
+    for (let i = 0; i < 14; i++) {
+      const d = addDays(todayIso(), i);
+      for (const a of anlaesse()) {
+        if (!a.time || !/^\d{1,2}:\d{2}$/.test(a.time) || !a.days.includes(wd(d)) || a.hint === 'Aus') continue;
+        const open = openItems(a.id, d); if (!open.length) continue;
+        const [hh, mm] = a.time.split(':').map(Number);
+        const at = new Date(d + 'T12:00:00'); at.setHours(hh, mm, 0, 0);
+        if (at.getTime() <= now) continue;
+        list.push({ id: notifId(a.id, d), title: (a.icon ? a.icon + ' ' : '') + a.name + ' – nicht vergessen', body: open.map(x => '• ' + x.text).join('\n'),
+          largeBody: open.map(x => '• ' + x.text).join('\n'), channelId: (CHANNELS[a.hint] || CHANNELS.Laut).id, actionTypeId: 'ANLASS',
+          extra: { hid: a.id, aid: a.id, date: d }, smallIcon: 'ic_stat_habit', schedule: { at, allowWhileIdle: true } });
+      }
+    }
     for (let i = 0; i < list.length; i += 50) await LocalNotifications.schedule({ notifications: list.slice(i, i + 50) });
     await persist();
   } catch (e) { console.warn('reschedule', e); }
+}
+
+// ---------- occasion list ----------
+let listAid = '';
+function openList(aid) {
+  const a = habits.find(h => h.id === aid); if (!a) return;
+  listAid = aid; $('lTitle').textContent = (a.icon ? a.icon + ' ' : '') + a.name;
+  $('lSub').textContent = a.days.length ? (a.days.length === 7 ? 'täglich' : a.days.join(' · ')) + (a.time ? ' · Erinnerung ' + a.time : '') : 'ohne festen Tag';
+  renderList(); if (!$('listDlg').open) $('listDlg').showModal();
+}
+function renderList() {
+  const d = todayIso();
+  const its = items.filter(i => i.aid === listAid && (i.keep || !i.done || i.doneAt === d));
+  const isOk = i => i.keep ? i.doneAt === d : i.done;
+  its.sort((x, y) => isOk(x) - isOk(y) || x.keep - y.keep);
+  $('lItems').innerHTML = its.length ? its.map(i => `<li class="it${isOk(i) ? ' ok' : ''}"><button class="chk sm" data-item="${i.id}" aria-label="abhaken"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12.5l4.5 4.5L19 7.5"/></svg></button><span>${esc(i.text)}${i.keep ? ' <small>🔁 jedes Mal</small>' : ''}</span><button class="x" data-del="${i.id}" aria-label="entfernen">×</button></li>`).join('') : '<li class="empty">Nichts offen. Unten etwas eintragen.</li>';
+}
+async function addItem(aid, text, keep) {
+  if (!text.trim() || !notion) return;
+  const tmp = { id: 'tmp' + Date.now(), aid, text: text.trim(), done: false, doneAt: '', keep };
+  items.push(tmp); renderList(); render();
+  try { tmp.id = await notion.createItem(cfg.listDb, aid, tmp.text, keep); await persist(); await reschedule(); toast('Gemerkt'); }
+  catch (e) { items = items.filter(i => i !== tmp); renderList(); render(); toast('Konnte nicht speichern: ' + e.message, true); }
+}
+async function toggleItem(id) {
+  const i = items.find(x => x.id === id); if (!i || id.startsWith('tmp')) return;
+  const d = todayIso(), prev = { ...i };
+  if (i.keep) { i.doneAt = i.doneAt === d ? '' : d; } else { i.done = !i.done; i.doneAt = i.done ? d : ''; }
+  renderList(); render();
+  try { await notion.setItem(i.id, i.keep ? false : i.done, i.doneAt); await persist(); await reschedule(); }
+  catch (e) { Object.assign(i, prev); renderList(); render(); toast(e.message, true); }
+}
+async function deleteItem(id) {
+  const i = items.find(x => x.id === id); if (!i) return;
+  items = items.filter(x => x !== i); renderList(); render();
+  try { await notion.removeItem(id); await persist(); await reschedule(); }
+  catch (e) { items.push(i); renderList(); render(); toast(e.message, true); }
+}
+function openCapture() {
+  const as = anlaesse();
+  if (!as.length) { openEditor(null); return; }
+  $('cWhich').innerHTML = as.map((a, n) => `<button type="button" class="chip${n === 0 ? ' on' : ''}" data-aid="${a.id}">${esc(a.icon || '📌')} ${esc(a.name)}</button>`).join('');
+  $('cText').value = ''; $('cKeep').checked = false; $('capture').showModal(); setTimeout(() => $('cText').focus(), 50);
 }
 
 // ---------- editor ----------
@@ -294,8 +366,9 @@ function openEditor(h) {
   $('fDays').innerHTML = WEEKDAYS.map(d => `<button type="button" class="chip${editing.days.includes(d) ? ' on' : ''}" data-day="${d}">${d}</button>`).join('');
   $('hintNote').textContent = HINT_NOTES[editing.hint || 'Laut'];
   $('delBtn').hidden = !h; $('delBtn').textContent = h && !h.active ? 'Aktivieren' : 'Pausieren';
-  modeUI(); $('editor').showModal();
+  modeUI(); artUI(); $('editor').showModal();
 }
+function artUI() { const a = $('fArt').value === 'Anlass'; $('anlassNote').hidden = !a; $('modeBox').hidden = a; if (a) { $('fMode').value = 'days'; modeUI(); } }
 function modeUI() { const iv = $('fMode').value === 'interval'; $('daysBox').hidden = iv; $('intBox').hidden = !iv; }
 async function saveEditor(e) {
   e.preventDefault();
@@ -303,7 +376,7 @@ async function saveEditor(e) {
   const h = { ...editing, name: $('fName').value.trim(), icon: $('fIcon').value.trim(), time: $('fTime').value, art: $('fArt').value, hint: hb ? hb.dataset.hint : 'Laut' };
   if (!h.name) { toast('Bitte einen Namen eingeben', true); return; }
   if ($('fMode').value === 'interval') { h.interval = Math.max(1, Number($('fInterval').value) || 1); h.next = $('fNext').value; h.days = []; }
-  else { h.interval = 0; h.next = ''; h.days = [...$('fDays').querySelectorAll('.on')].map(b => b.dataset.day); if (!h.days.length) { toast('Mindestens einen Tag wählen', true); return; } }
+  else { h.interval = 0; h.next = ''; h.days = [...$('fDays').querySelectorAll('.on')].map(b => b.dataset.day); if (!h.days.length && h.art !== 'Anlass') { toast('Mindestens einen Tag wählen', true); return; } }
   $('saveBtn').disabled = true;
   try {
     const saved = h.id ? await notion.updateHabit(h) : await notion.createHabit(cfg.habitDb, h);
@@ -370,7 +443,18 @@ function bind() {
     const c = e.target.closest('.chk'); if (c) { const h = habits.find(x => x.id === c.dataset.id); setDone(c.dataset.id, sel, !isDone(h, sel)); return; }
     const ed = e.target.closest('[data-edit]'); if (ed) openEditor(habits.find(x => x.id === ed.dataset.edit));
   });
-  $('addBtn').addEventListener('click', () => { if (notion) openEditor(null); });
+  $('addBtn').addEventListener('click', () => { if (notion) openCapture(); });
+  $('fArt').addEventListener('change', artUI);
+  const openL = e => { const b = e.target.closest('[data-list]'); if (b) openList(b.dataset.list); };
+  $('occ').addEventListener('click', openL); $('occAll').addEventListener('click', openL);
+  $('lItems').addEventListener('click', e => { const c = e.target.closest('[data-item]'); if (c) return toggleItem(c.dataset.item); const x = e.target.closest('[data-del]'); if (x) deleteItem(x.dataset.del); });
+  $('lForm').addEventListener('submit', e => { e.preventDefault(); addItem(listAid, $('lText').value, $('lKeep').checked); $('lText').value = ''; $('lKeep').checked = false; });
+  $('lClose').addEventListener('click', () => $('listDlg').close());
+  $('lEdit').addEventListener('click', () => { const a = habits.find(h => h.id === listAid); $('listDlg').close(); if (a) openEditor(a); });
+  $('cWhich').addEventListener('click', e => { const b = e.target.closest('[data-aid]'); if (!b) return; for (const x of $('cWhich').children) x.classList.toggle('on', x === b); });
+  $('cForm').addEventListener('submit', e => { e.preventDefault(); const b = $('cWhich').querySelector('.on'); if (!b || !$('cText').value.trim()) return; listAid = b.dataset.aid; addItem(b.dataset.aid, $('cText').value, $('cKeep').checked); $('capture').close(); });
+  $('cNew').addEventListener('click', () => { $('capture').close(); openEditor(null); });
+  $('cCancel').addEventListener('click', () => $('capture').close());
   $('syncBtn').addEventListener('click', () => sync());
   $('fMode').addEventListener('change', modeUI);
   $('fDays').addEventListener('click', e => { const b = e.target.closest('.chip'); if (b) b.classList.toggle('on'); });
@@ -399,14 +483,14 @@ function bind() {
   $('permBtn').addEventListener('click', () => reschedule());
   if (native) {
     App.addListener('appStateChange', ({ isActive }) => { if (isActive && notion) { if (sel < addDays(todayIso(), -6)) sel = todayIso(); sync(true); } });
-    App.addListener('backButton', () => { for (const d of ['editor', 'settings', 'detail']) if ($(d).open) { $(d).close(); return; } App.exitApp(); });
+    App.addListener('backButton', () => { for (const d of ['editor', 'settings', 'detail', 'listDlg', 'capture']) if ($(d).open) { $(d).close(); return; } App.exitApp(); });
   }
 }
 
 (async function start() {
   bind();
   cfg = await load('cfg', cfg);
-  habits = await load('habits', []); log = await load('log', {}); queue = await load('queue', {}); slots = await load('slots', {});
+  habits = await load('habits', []); log = await load('log', {}); queue = await load('queue', {}); slots = await load('slots', {}); items = await load('items', []);
   { const hs = await load('history', {}); history = hs.history || {}; histAt = hs.histAt || 0; }
   if (cfg.token) notion = makeClient(cfg.token);
   await setupNotifications();
