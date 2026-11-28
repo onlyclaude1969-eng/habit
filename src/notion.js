@@ -204,6 +204,7 @@ export function makeClient(token) {
     async habits(dbId) { return (await queryAll(dbId)).filter(p => !p.archived && !p.in_trash).map(parseHabit); },
     createHabit: (dbId, h) => req('POST', '/pages', { parent: { database_id: dbId }, properties: habitProps(h) }).then(parseHabit),
     updateHabit: (h) => req('PATCH', `/pages/${h.id}`, { properties: habitProps(h) }).then(parseHabit),
+    deleteHabit: (id) => req('PATCH', `/pages/${id}`, { archived: true }),
     setNext: (id, next) => req('PATCH', `/pages/${id}`, { properties: { 'Nächste Fälligkeit': { date: next ? { start: next } : null } } }),
 
     async log(dbId, from) {

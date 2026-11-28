@@ -25,6 +25,7 @@ export function makeLocalStore() {
     async habits() { return clone((await get()).habits); },
     async createHabit(_db, h) { await get(); const n = { ...clone(h), id: newId() }; db.habits.push(n); await put(); return clone(n); },
     async updateHabit(h) { await get(); const i = db.habits.findIndex(x => x.id === h.id); if (i < 0) throw new Error('Nicht gefunden'); db.habits[i] = clone(h); await put(); return clone(h); },
+    async deleteHabit(id) { await get(); db.habits = db.habits.filter(x => x.id !== id); db.logs = db.logs.filter(x => x.hid !== id); db.items = db.items.filter(x => x.aid !== id); await put(); },
     async setNext(id, next) { await get(); const h = db.habits.find(x => x.id === id); if (h) { h.next = next; await put(); } },
 
     async log(_db, from) {

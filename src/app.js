@@ -367,6 +367,7 @@ function openEditor(h) {
   $('fInterval').value = editing.interval || 90; $('fNext').value = editing.next || todayIso();
   $('fDays').innerHTML = WEEKDAYS.map(d => `<button type="button" class="chip${editing.days.includes(d) ? ' on' : ''}" data-day="${d}">${d}</button>`).join('');
   $('hintNote').textContent = HINT_NOTES[editing.hint || 'Laut'];
+  $('killBtn').hidden = !h; $('killBtn').dataset.confirm = ''; $('killBtn').textContent = 'Löschen';
   $('delBtn').hidden = !h; $('delBtn').textContent = h && !h.active ? 'Aktivieren' : 'Pausieren';
   modeUI(); artUI(); $('editor').showModal();
 }
@@ -386,6 +387,21 @@ async function saveEditor(e) {
     $('editor').close(); await persist(); render(); await reschedule(); toast('Gespeichert');
   } catch (err) { toast('Konnte nicht speichern: ' + err.message, true); }
   $('saveBtn').disabled = false;
+}
+async function deleteHabit() {
+  if (!editing || !editing.id) return;
+  const b = $('killBtn');
+  if (b.dataset.confirm !== '1') { b.dataset.confirm = '1'; b.textContent = notion.local ? 'Endgültig löschen?' : 'Wirklich löschen?'; return; }
+  try {
+    await notion.deleteHabit(editing.id);
+    const id = editing.id;
+    habits = habits.filter(x => x.id !== id); items = items.filter(i => i.aid !== id);
+    for (const k of Object.keys(log)) if (k.startsWith(id + '|')) delete log[k];
+    for (const k of Object.keys(queue)) if (k.startsWith(id + '|')) delete queue[k];
+    delete history[id];
+    $('editor').close(); await persist(); render(); await reschedule();
+    toast(notion.local ? 'Gelöscht' : 'Gelöscht – liegt 30 Tage im Notion-Papierkorb');
+  } catch (err) { toast('Löschen fehlgeschlagen: ' + err.message, true); }
 }
 async function archiveHabit() {
   if (!editing || !editing.id) return;
@@ -492,6 +508,7 @@ function bind() {
   $('edForm').addEventListener('submit', saveEditor);
   $('cancelBtn').addEventListener('click', () => $('editor').close());
   $('delBtn').addEventListener('click', archiveHabit);
+  $('killBtn').addEventListener('click', deleteHabit);
   $('tabs').addEventListener('click', e => { const b = e.target.closest('[data-view]'); if (b) setView(b.dataset.view); });
   const det = e => { const b = e.target.closest('[data-detail]'); if (b) openDetail(habits.find(x => x.id === b.dataset.detail)); };
   $('allList').addEventListener('click', det); $('pausedList').addEventListener('click', det);
