@@ -4,7 +4,10 @@ Habit-Tracker für Android, der alles im **eigenen Notion** speichert. Erinnert 
 
 **Download:** https://github.com/onlyclaude1969-eng/habit/releases/latest/download/habit.apk
 
-## Einrichtung (für jeden Nutzer)
+## Ohne Notion
+Beim Start „Ohne Notion starten“ wählen: alles bleibt nur auf dem Handy. Sicherung über Einstellungen → „Sicherung kopieren“. Später „Mit Notion verbinden“ überträgt alles nach Notion.
+
+## Einrichtung mit Notion (für jeden Nutzer)
 1. APK herunterladen und installieren (Installation aus „unbekannten Quellen“ erlauben).
 2. Auf notion.so/profile/integrations eine interne Integration „Habit“ anlegen und den Schlüssel (`ntn_…`) kopieren.
 3. In Notion die Seite, unter der die Daten liegen sollen, mit der Integration verbinden (••• → Verbindungen).

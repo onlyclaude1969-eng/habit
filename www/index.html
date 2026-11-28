@@ -92,6 +92,9 @@ input,select{width:100%;font:inherit;font-size:16px;padding:11px 12px;border-rad
 .addrow .btn{padding:0;font-size:24px}
 .keep{display:flex;align-items:center;gap:6px;font-size:14px;color:var(--mute);margin:8px 0;white-space:nowrap}
 .keep input{width:20px;height:20px;min-height:0}
+.or{display:flex;align-items:center;gap:12px;color:var(--mute);margin:22px 0 14px;font-size:14px}.or::before,.or::after{content:"";flex:1;height:1px;background:var(--line)}
+.btn.wide{width:100%}
+textarea{width:100%;font:inherit;font-size:14px;padding:10px;border-radius:12px;border:1px solid var(--line);background:var(--bg);color:var(--ink)}
 .tabs{display:grid;grid-template-columns:1fr 1fr;background:var(--card);border-radius:14px;padding:4px;margin-bottom:14px}
 .tabs button{border:0;background:none;border-radius:10px;padding:10px;min-height:44px;font-weight:600;color:var(--mute);cursor:pointer}
 .tabs button.on{background:var(--acc);color:var(--bg)}
@@ -138,6 +141,9 @@ button:focus-visible,input:focus-visible,select:focus-visible{outline:3px solid 
     </form>
     <p class="note" id="setupMsg"></p>
     <p class="note">Gibt es schon Datenbanken namens „Gewohnheiten“ und „Habit-Log“, nutzt die App diese. Sonst legt sie sie an.</p>
+    <div class="or"><span>oder</span></div>
+    <button class="btn wide" id="localStart" type="button">Ohne Notion starten</button>
+    <p class="note">Alles bleibt nur auf diesem Handy. Du kannst später jederzeit mit Notion verbinden – deine Einträge werden dann übertragen. Ohne Notion gibt es kein automatisches Backup.</p>
   </div>
   <div id="stPick" hidden>
     <h1>Wo anlegen?</h1>
@@ -244,9 +250,15 @@ button:focus-visible,input:focus-visible,select:focus-visible{outline:3px solid 
 <dialog id="settings">
   <h3>Einstellungen</h3>
   <p id="setInfo" class="sub"></p>
-  <p class="sub">Gewohnheiten werden in Notion gespeichert (Datenbanken „Gewohnheiten“ und „Habit-Log“). Erinnerungen plant die App 14 Tage im Voraus – öffne sie also mindestens alle zwei Wochen.</p>
+  <p class="sub" id="notionNote">Gewohnheiten werden in Notion gespeichert (Datenbanken „Gewohnheiten“ und „Habit-Log“). Erinnerungen plant die App 14 Tage im Voraus – öffne sie also mindestens alle zwei Wochen.</p>
   <p class="sub">Wie laut jede Gewohnheit erinnert, stellst du beim Bearbeiten unter „Erinnerung“ ein. Ton und Vibration der Stufen lassen sich zusätzlich in Android ändern (Apps → Habit → Benachrichtigungen).</p>
   <p class="sub">Kommen Erinnerungen verspätet? Android-Einstellungen → Apps → Habit → Akku → „Nicht eingeschränkt“.</p>
+  <div id="localBox" hidden>
+    <div class="btns" style="margin-top:8px"><button class="btn pri" id="toNotion" type="button">Mit Notion verbinden</button></div>
+    <p class="sub">Sicherung: kopiert alle Daten als Text. Bewahre ihn z. B. in einer Notiz auf.</p>
+    <div class="btns" style="margin-top:0"><button class="btn" id="exportBtn" type="button">Sicherung kopieren</button><button class="btn" id="importShow" type="button">Sicherung einspielen</button></div>
+    <div id="importBox" hidden><label for="importText">Sicherung hier einfügen (ersetzt alles auf diesem Handy)</label><textarea id="importText" rows="4"></textarea><div class="btns"><button class="btn pri" id="importBtn" type="button">Einspielen</button></div></div>
+  </div>
   <div class="btns"><button class="btn del" id="logoutBtn" type="button">Notion trennen</button><button class="btn pri" id="closeSet" type="button">Fertig</button></div>
 </dialog>
 <script src="app.js"></script>

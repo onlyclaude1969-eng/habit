@@ -3,6 +3,7 @@ import { Preferences } from '@capacitor/preferences';
 import { LocalNotifications } from '@capacitor/local-notifications';
 import { App } from '@capacitor/app';
 import { makeClient, WEEKDAYS, HINTS } from './notion.js';
+import { makeLocalStore } from './local.js';
 
 // ---------- helpers ----------
 const $ = id => document.getElementById(id);
@@ -20,7 +21,8 @@ async function load(key, def) { try { const { value } = await Preferences.get({ 
 async function save(key, val) { try { await Preferences.set({ key, value: JSON.stringify(val) }); } catch (e) { } }
 
 // ---------- state ----------
-let cfg = { token: '', habitDb: '', logDb: '' };
+let cfg = { token: '', habitDb: '', logDb: '', mode: '' };
+let migrateLocal = false;
 let habits = [], log = {}, queue = {}, slots = {}, history = {}, histAt = 0, view = 'today', items = [];
 let sel = todayIso(), notion = null, syncing = false, lastSync = 0, schemaOk = false;
 const CHANNELS = { Laut: { id: 'h_laut', name: 'Laut (Ton + Pop-up)', importance: 5 }, Normal: { id: 'h_normal', name: 'Normal (Ton)', importance: 3 }, Leise: { id: 'h_still', name: 'Leise (ohne Ton, auch auf dem Sperrbildschirm)', importance: 3, sound: 'silence.wav' } };
@@ -216,7 +218,7 @@ async function sync(quiet) {
     for (const k of Object.keys(queue)) { lg[k] = { id: (lg[k] && lg[k].id) || (log[k] && log[k].id) || '', done: queue[k] }; }
     log = lg; lastSync = Date.now();
     await persist(); render(); await reschedule();
-    if (!quiet) toast('Mit Notion abgeglichen');
+    if (!quiet && !notion.local) toast('Mit Notion abgeglichen');
   } catch (e) {
     if (e.status === 401) { toast('Notion-Schlüssel ungültig. Bitte in den Einstellungen neu eingeben.', true); }
     else if (!quiet || e.code !== 'offline') toast((e.code === 'offline' ? 'Offline – Änderungen werden später gespeichert' : 'Notion: ' + e.message), e.code !== 'offline');
@@ -430,9 +432,36 @@ async function createIn(pageId) {
   }
   catch (err) { $('pickMsg').textContent = 'Fehler: ' + err.message; }
 }
+async function migrateToNotion(client, ids) {
+  const local = makeLocalStore(), data = await local.dump();
+  if (!data.habits.length) return;
+  toast('Übertrage ' + data.habits.length + ' Einträge nach Notion …');
+  await client.ensureSchema(ids.habitDb);
+  const map = {};
+  for (const h of data.habits) { const n = await client.createHabit(ids.habitDb, h); map[h.id] = n.id; }
+  const logs = data.logs.filter(l => l.done && map[l.hid]);
+  for (const l of logs) await client.createLog(ids.logDb, { id: map[l.hid], name: (data.habits.find(h => h.id === l.hid) || {}).name || '' }, l.date, true);
+  if (data.items.length) {
+    const listDb = await client.ensureListDb(ids.habitDb); ids.listDb = listDb;
+    for (const i of data.items) if (map[i.aid] && !i.done) await client.createItem(listDb, map[i.aid], i.text, i.keep);
+  }
+  toast('Übertragen: ' + data.habits.length + ' Einträge, ' + logs.length + ' Häkchen');
+}
+async function startLocal() {
+  cfg = { token: '', habitDb: 'local', logDb: 'local', listDb: 'local', mode: 'local' }; await save('cfg', cfg);
+  notion = makeLocalStore(); $('setup').hidden = true; $('main').hidden = false; $('addBtn').hidden = false;
+  render(); await sync(true);
+  if (!habits.length) toast('Tippe auf +, um deine erste Gewohnheit anzulegen');
+}
 async function finishSetup(token, ids) {
-  cfg = { token, habitDb: ids.habitDb, logDb: ids.logDb }; await save('cfg', cfg);
-  notion = makeClient(token); $('setup').hidden = true; $('main').hidden = false; $('addBtn').hidden = false; $('tokenIn').value = '';
+  const client = makeClient(token);
+  if (migrateLocal) {
+    try { await migrateToNotion(client, ids); migrateLocal = false; }
+    catch (e) { toast('Übertragen fehlgeschlagen: ' + e.message + ' – deine Daten bleiben auf dem Handy.', true); return; }
+    habits = []; log = {}; items = []; history = {}; histAt = 0; queue = {};
+  }
+  cfg = { token, habitDb: ids.habitDb, logDb: ids.logDb, listDb: ids.listDb || '', mode: 'notion' }; await save('cfg', cfg);
+  notion = client; $('setup').hidden = true; $('main').hidden = false; $('addBtn').hidden = false; $('tokenIn').value = '';
   render(); await sync();
 }
 
@@ -472,11 +501,26 @@ function bind() {
   $('tokenForm').addEventListener('submit', connect);
   $('pages').addEventListener('click', e => { const b = e.target.closest('.pagebtn'); if (b) createIn(b.dataset.page); });
   $('backBtn').addEventListener('click', () => showSetup('stToken'));
-  $('settingsBtn').addEventListener('click', () => { $('setInfo').textContent = lastSync ? 'Zuletzt abgeglichen: ' + new Date(lastSync).toLocaleString('de-DE') : 'Noch nicht abgeglichen'; $('settings').showModal(); });
+  $('settingsBtn').addEventListener('click', () => {
+    const loc = cfg.mode === 'local';
+    $('setInfo').textContent = loc ? 'Gespeichert nur auf diesem Handy (ohne Notion).' : (lastSync ? 'Mit Notion · zuletzt abgeglichen: ' + new Date(lastSync).toLocaleString('de-DE') : 'Mit Notion · noch nicht abgeglichen');
+    $('localBox').hidden = !loc; $('logoutBtn').hidden = loc; $('notionNote').hidden = loc; $('importBox').hidden = true; $('settings').showModal(); });
+  $('localStart').addEventListener('click', startLocal);
+  $('toNotion').addEventListener('click', () => { migrateLocal = true; $('settings').close(); showSetup('stToken'); $('setupMsg').textContent = 'Deine bisherigen Einträge werden nach dem Verbinden nach Notion übertragen.'; });
+  $('exportBtn').addEventListener('click', async () => {
+    const data = await makeLocalStore().dump();
+    try { await navigator.clipboard.writeText(JSON.stringify({ app: 'habit', v: 1, ...data })); toast('Sicherung kopiert – z. B. in eine Notiz oder Mail an dich einfügen'); }
+    catch (e) { toast('Kopieren nicht möglich', true); } });
+  $('importShow').addEventListener('click', () => { $('importBox').hidden = false; $('importText').value = ''; });
+  $('importBtn').addEventListener('click', async () => {
+    let data; try { data = JSON.parse($('importText').value); } catch (e) { toast('Das ist keine gültige Sicherung', true); return; }
+    if (!data || data.app !== 'habit' || !Array.isArray(data.habits)) { toast('Das ist keine gültige Sicherung', true); return; }
+    await makeLocalStore().replace(data); notion = makeLocalStore(); habits = []; log = {}; items = []; history = {}; histAt = 0;
+    $('settings').close(); await sync(true); toast('Sicherung eingespielt: ' + data.habits.length + ' Einträge'); });
   $('closeSet').addEventListener('click', () => $('settings').close());
   $('logoutBtn').addEventListener('click', async () => {
     if ($('logoutBtn').dataset.confirm !== '1') { $('logoutBtn').dataset.confirm = '1'; $('logoutBtn').textContent = 'Wirklich trennen?'; return; }
-    cfg = { token: '', habitDb: '', logDb: '' }; habits = []; log = {}; queue = {};
+    cfg = { token: '', habitDb: '', logDb: '', mode: '' }; habits = []; log = {}; queue = {}; items = [];
     await save('cfg', cfg); await persist(); if (native) { const p = await LocalNotifications.getPending(); if (p.notifications.length) await LocalNotifications.cancel({ notifications: p.notifications.map(n => ({ id: n.id })) }); }
     $('settings').close(); $('logoutBtn').dataset.confirm = ''; $('logoutBtn').textContent = 'Notion trennen'; showSetup('stToken');
   });
@@ -492,7 +536,7 @@ function bind() {
   cfg = await load('cfg', cfg);
   habits = await load('habits', []); log = await load('log', {}); queue = await load('queue', {}); slots = await load('slots', {}); items = await load('items', []);
   { const hs = await load('history', {}); history = hs.history || {}; histAt = hs.histAt || 0; }
-  if (cfg.token) notion = makeClient(cfg.token);
+  if (cfg.mode === 'local') notion = makeLocalStore(); else if (cfg.token) notion = makeClient(cfg.token);
   await setupNotifications();
-  if (!cfg.token) { showSetup('stToken'); return; } $('main').hidden = false; render(); sync(true);
+  if (!cfg.token && cfg.mode !== 'local') { showSetup('stToken'); return; } $('main').hidden = false; render(); sync(true);
 })();
