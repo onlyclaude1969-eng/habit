@@ -8,6 +8,12 @@ export const LOG_DB_TITLE = 'Habit-Log';
 export const LIST_DB_TITLE = 'Anlass-Liste';
 export const WEEKDAYS = ['Mo', 'Di', 'Mi', 'Do', 'Fr', 'Sa', 'So'];
 export const HINTS = ['Laut', 'Normal', 'Leise', 'Aus'];
+export const KINDS = [['bool', 'Ja/Nein'], ['num', 'Zahl'], ['list', 'Checkliste']];
+const KIND_OPTIONS = [{ name: 'Ja/Nein', color: 'default' }, { name: 'Zahl', color: 'blue' }, { name: 'Checkliste', color: 'purple' }];
+const kindOf = name => (KINDS.find(k => k[1] === name) || KINDS[0])[0];
+const kindName = k => (KINDS.find(x => x[0] === k) || KINDS[0])[1];
+const parseSteps = s => { if (!s) return []; try { const a = JSON.parse(s); if (Array.isArray(a)) return a.map(Number).filter(n => !isNaN(n)); } catch (e) { } return String(s).split(',').map(x => parseInt(x, 10)).filter(n => !isNaN(n)); };
+export const asEntry = v => (v && typeof v === 'object') ? v : { done: !!v };
 const HINT_OPTIONS = [{ name: 'Laut', color: 'red' }, { name: 'Normal', color: 'blue' }, { name: 'Leise', color: 'gray' }, { name: 'Aus', color: 'default' }];
 
 export class NotionError extends Error {
@@ -58,9 +64,19 @@ export function makeClient(token) {
       icon: txt(P.Symbol && P.Symbol.rich_text).trim(),
       order: (P.Reihenfolge && P.Reihenfolge.number) || 0,
       hint: (P.Hinweis && P.Hinweis.select && P.Hinweis.select.name) || 'Laut',
+      kind: kindOf(P.Typ && P.Typ.select && P.Typ.select.name),
+      goal: (P.Ziel && P.Ziel.number) || 0,
+      unit: txt(P.Einheit && P.Einheit.rich_text).trim(),
+      steps: txt(P.Schritte && P.Schritte.rich_text).split('\n').map(x => x.trim()).filter(Boolean),
     };
   }
-  let hasHint = true;
+  let hasHint = true, hasKinds = true, hasLogExtra = true;
+  function logProps(e) {
+    e = asEntry(e);
+    return { Erledigt: { checkbox: !!e.done },
+      ...(hasLogExtra ? { Wert: { number: e.value === undefined || e.value === null || e.value === '' ? null : Number(e.value) },
+        Notiz: { rich_text: rt(e.note || '') }, Schritte: { rich_text: rt(e.steps && e.steps.length ? JSON.stringify(e.steps) : '') } } : {}) };
+  }
 
   function habitProps(h) {
     return {
@@ -74,6 +90,8 @@ export function makeClient(token) {
       Symbol: { rich_text: rt(h.icon) },
       Reihenfolge: { number: Number(h.order) || 0 },
       ...(hasHint ? { Hinweis: { select: { name: h.hint || 'Laut' } } } : {}),
+      ...(hasKinds ? { Typ: { select: { name: kindName(h.kind) } }, Ziel: { number: h.goal ? Number(h.goal) : null },
+        Einheit: { rich_text: rt(h.unit || '') }, Schritte: { rich_text: rt((h.steps || []).join('\n')) } } : {}),
     };
   }
 
@@ -137,6 +155,7 @@ export function makeClient(token) {
           Symbol: { rich_text: {} },
           Reihenfolge: { number: {} },
           Hinweis: { select: { options: HINT_OPTIONS } },
+          Typ: { select: { options: KIND_OPTIONS } }, Ziel: { number: {} }, Einheit: { rich_text: {} }, Schritte: { rich_text: {} },
         },
       });
       const log = await req('POST', '/databases', {
@@ -147,19 +166,22 @@ export function makeClient(token) {
           Datum: { date: {} },
           Erledigt: { checkbox: {} },
           Gewohnheit: { relation: { database_id: habit.id, type: 'dual_property', dual_property: {} } },
+          Wert: { number: {} }, Notiz: { rich_text: {} }, Schritte: { rich_text: {} },
         },
       });
       return { habitDb: habit.id, logDb: log.id };
     },
 
     // Adds the "Hinweis" column to databases created before it existed.
-    async ensureSchema(dbId) {
-      try {
-        const db = await req('GET', `/databases/${dbId}`);
-        if (db.properties && db.properties.Hinweis) { hasHint = true; return; }
-        await req('PATCH', `/databases/${dbId}`, { properties: { Hinweis: { select: { options: HINT_OPTIONS } } } });
-        hasHint = true;
-      } catch (e) { if (e.code === 'offline') throw e; hasHint = false; }
+    async ensureSchema(dbId, logDbId) {
+      const fix = async (id, want) => {
+        const db = await req('GET', `/databases/${id}`);
+        const miss = {}; for (const k of Object.keys(want)) if (!db.properties || !db.properties[k]) miss[k] = want[k];
+        if (Object.keys(miss).length) await req('PATCH', `/databases/${id}`, { properties: miss });
+      };
+      try { await fix(dbId, { Hinweis: { select: { options: HINT_OPTIONS } } }); hasHint = true; } catch (e) { if (e.code === 'offline') throw e; hasHint = false; }
+      try { await fix(dbId, { Typ: { select: { options: KIND_OPTIONS } }, Ziel: { number: {} }, Einheit: { rich_text: {} }, Schritte: { rich_text: {} } }); hasKinds = true; } catch (e) { if (e.code === 'offline') throw e; hasKinds = false; }
+      if (logDbId) { try { await fix(logDbId, { Wert: { number: {} }, Notiz: { rich_text: {} }, Schritte: { rich_text: {} } }); hasLogExtra = true; } catch (e) { if (e.code === 'offline') throw e; hasLogExtra = false; } }
     },
 
     // ---- Anlässe: things to remember/bring for an occasion ----
@@ -217,19 +239,22 @@ export function makeClient(token) {
         if (!d || !rel) continue;
         const key = rel.id.replace(/-/g, '') + '|' + d;
         const done = !!(P.Erledigt && P.Erledigt.checkbox);
-        if (!out[key] || done) out[key] = { id: p.id.replace(/-/g, ''), done };
+        const ent = { id: p.id.replace(/-/g, ''), done,
+          value: P.Wert && typeof P.Wert.number === 'number' ? P.Wert.number : undefined,
+          note: txt(P.Notiz && P.Notiz.rich_text), steps: parseSteps(txt(P.Schritte && P.Schritte.rich_text)) };
+        if (!out[key] || done) out[key] = ent;
       }
       return out;
     },
-    createLog: (dbId, habit, date, done) => req('POST', '/pages', {
+    createLog: (dbId, habit, date, entry) => req('POST', '/pages', {
       parent: { database_id: dbId },
       properties: {
         Eintrag: { title: rt(habit.name + ' ' + date) },
         Datum: { date: { start: date } },
-        Erledigt: { checkbox: done },
         Gewohnheit: { relation: [{ id: habit.id }] },
+        ...logProps(entry),
       },
     }).then(p => p.id.replace(/-/g, '')),
-    setLog: (id, done) => req('PATCH', `/pages/${id}`, { properties: { Erledigt: { checkbox: done } } }),
+    setLog: (id, entry) => req('PATCH', `/pages/${id}`, { properties: logProps(entry) }),
   };
 }

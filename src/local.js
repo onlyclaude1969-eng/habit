@@ -1,6 +1,7 @@
 // Storage that lives only on this phone. Same interface as the Notion client,
 // so the rest of the app does not care where the data is.
 import { Preferences } from '@capacitor/preferences';
+import { asEntry } from './notion.js';
 
 const KEY = 'localdb';
 const newId = () => Array.from(crypto.getRandomValues(new Uint8Array(16)), b => b.toString(16).padStart(2, '0')).join('');
@@ -33,12 +34,12 @@ export function makeLocalStore() {
       for (const l of (await get()).logs) {
         if (l.date < from) continue;
         const key = l.hid + '|' + l.date;
-        if (!out[key] || l.done) out[key] = { id: l.id, done: l.done };
+        if (!out[key] || l.done) out[key] = { id: l.id, done: l.done, value: l.value, note: l.note || '', steps: l.steps || [] };
       }
       return out;
     },
-    async createLog(_db, habit, date, done) { await get(); const id = newId(); db.logs.push({ id, hid: habit.id, date, done }); await put(); return id; },
-    async setLog(id, done) { await get(); const l = db.logs.find(x => x.id === id); if (l) { l.done = done; await put(); } },
+    async createLog(_db, habit, date, entry) { await get(); const e = asEntry(entry); const id = newId(); db.logs.push({ id, hid: habit.id, date, done: !!e.done, value: e.value, note: e.note || '', steps: e.steps || [] }); await put(); return id; },
+    async setLog(id, entry) { await get(); const e = asEntry(entry); const l = db.logs.find(x => x.id === id); if (l) { Object.assign(l, { done: !!e.done, value: e.value, note: e.note || '', steps: e.steps || [] }); await put(); } },
 
     async listItems() { return clone((await get()).items); },
     async createItem(_db, aid, text, keep) { await get(); const id = newId(); db.items.push({ id, aid, text, done: false, doneAt: '', keep: !!keep }); await put(); return id; },

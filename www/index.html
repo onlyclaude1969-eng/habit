@@ -95,6 +95,14 @@ input,select{width:100%;font:inherit;font-size:16px;padding:11px 12px;border-rad
 .or{display:flex;align-items:center;gap:12px;color:var(--mute);margin:22px 0 14px;font-size:14px}.or::before,.or::after{content:"";flex:1;height:1px;background:var(--line)}
 .btn.wide{width:100%}
 textarea{width:100%;font:inherit;font-size:14px;padding:10px;border-radius:12px;border:1px solid var(--line);background:var(--bg);color:var(--ink)}
+.chk.part{border-color:var(--task);color:var(--task)}
+.chk .pv{font-size:12px;font-weight:700;color:var(--ink);font-variant-numeric:tabular-nums;white-space:nowrap}
+.dot.p{background:var(--task);opacity:.55}
+.numrow{display:grid;grid-template-columns:56px minmax(0,1fr) 56px auto;gap:8px;align-items:center;margin:8px 0}
+.numrow input{text-align:center;font-size:24px;font-weight:700}
+.btn.big{font-size:26px;padding:0;min-height:52px}
+.step{display:flex;align-items:center;gap:10px;padding:10px 4px;font-size:16px;color:var(--ink);border-bottom:1px solid var(--line)}
+.step input{width:22px;height:22px;min-height:0}
 .tabs{display:grid;grid-template-columns:1fr 1fr;background:var(--card);border-radius:14px;padding:4px;margin-bottom:14px}
 .tabs button{border:0;background:none;border-radius:10px;padding:10px;min-height:44px;font-weight:600;color:var(--mute);cursor:pointer}
 .tabs button.on{background:var(--acc);color:var(--bg)}
@@ -194,6 +202,9 @@ button:focus-visible,input:focus-visible,select:focus-visible{outline:3px solid 
       <div><label for="fTime">Uhrzeit</label><input id="fTime" type="time"></div>
     </div>
     <p class="sub" id="anlassNote" hidden>Ein Anlass sammelt, was du nicht vergessen darfst (z. B. Gemeinde, GJU, Baumarkt). Wähle die Tage und die Uhrzeit für die Erinnerung – ohne Tage gibt es keine Erinnerung.</p>
+    <label>Abhaken mit</label><div class="chips" id="fKind"></div>
+    <div id="numBox" class="two" hidden><div><label for="fGoal">Ziel pro Tag</label><input id="fGoal" inputmode="decimal" placeholder="z. B. 8"></div><div><label for="fUnit">Einheit</label><input id="fUnit" maxlength="20" placeholder="Gläser"></div></div>
+    <div id="listBox" hidden><label for="fSteps">Schritte (einer pro Zeile)</label><textarea id="fSteps" rows="4" placeholder="Lectio&#10;Gebet&#10;Bibel lesen"></textarea></div>
     <div id="modeBox"><label for="fMode">Wiederholung</label>
     <select id="fMode"><option value="days">An bestimmten Wochentagen</option><option value="interval">Alle X Tage (ab letztem Abhaken)</option></select></div>
     <div id="daysBox"><label>Tage</label><div class="chips" id="fDays"></div></div>
@@ -209,6 +220,19 @@ button:focus-visible,input:focus-visible,select:focus-visible{outline:3px solid 
       <button class="btn" id="cancelBtn" type="button">Abbrechen</button>
       <button class="btn pri" id="saveBtn" type="submit">Speichern</button>
     </div>
+  </form>
+</dialog>
+
+<dialog id="entryDlg">
+  <form id="eForm">
+    <h3 id="eTitle"></h3>
+    <p class="sub" id="eSub"></p>
+    <div id="eNum" class="numrow"><button class="btn big" id="eMinus" type="button" aria-label="weniger">−</button><input id="eVal" inputmode="decimal" aria-label="Wert"><button class="btn big" id="ePlus" type="button" aria-label="mehr">+</button><span id="eUnit" class="sub"></span></div>
+    <div id="eList"><div id="eSteps"></div></div>
+    <label class="keep" id="eBool"><input type="checkbox" id="eDone"> erledigt</label>
+    <label for="eNote">Notiz (optional)</label>
+    <textarea id="eNote" rows="2" placeholder="z. B. heute nur kurz, war müde"></textarea>
+    <div class="btns"><button class="btn del" id="eClear" type="button">Zurücksetzen</button><button class="btn" id="eCancel" type="button">Abbrechen</button><button class="btn pri" type="submit">Speichern</button></div>
   </form>
 </dialog>
 
@@ -239,6 +263,7 @@ button:focus-visible,input:focus-visible,select:focus-visible{outline:3px solid 
   <h3 id="dTitle"></h3>
   <p class="sub" id="dSub"></p>
   <div class="tiles" id="dTiles"></div>
+  <div id="dNotesBox" hidden><h4>Letzte Notizen</h4><div id="dNotes"></div></div>
   <h4>Letzte 16 Wochen</h4>
   <div class="heat" id="dHeat"></div>
   <p class="sub legend"><i class="y"></i> erledigt <i class="n"></i> fällig, nicht erledigt</p>
