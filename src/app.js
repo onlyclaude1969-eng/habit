@@ -23,7 +23,7 @@ async function save(key, val) { try { await Preferences.set({ key, value: JSON.s
 let cfg = { token: '', habitDb: '', logDb: '' };
 let habits = [], log = {}, queue = {}, slots = {}, history = {}, histAt = 0, view = 'today', items = [];
 let sel = todayIso(), notion = null, syncing = false, lastSync = 0, schemaOk = false;
-const CHANNELS = { Laut: { id: 'h_laut', name: 'Laut (Ton + Pop-up)', importance: 5 }, Normal: { id: 'h_normal', name: 'Normal (Ton)', importance: 3 }, Leise: { id: 'h_leise', name: 'Leise (ohne Ton)', importance: 2 } };
+const CHANNELS = { Laut: { id: 'h_laut', name: 'Laut (Ton + Pop-up)', importance: 5 }, Normal: { id: 'h_normal', name: 'Normal (Ton)', importance: 3 }, Leise: { id: 'h_still', name: 'Leise (ohne Ton, auch auf dem Sperrbildschirm)', importance: 3, sound: 'silence.wav' } };
 
 function toast(t, err) {
   const el = $('toast'); el.textContent = t; el.className = 'toast show' + (err ? ' err' : '');
@@ -245,8 +245,8 @@ const notifId = (hid, date) => (dayNum(date) % 20000) * 100 + slotOf(hid);
 async function setupNotifications() {
   if (!native) return;
   try {
-    for (const c of Object.values(CHANNELS)) await LocalNotifications.createChannel({ ...c, visibility: 1, vibration: c.importance >= 3 });
-    try { await LocalNotifications.deleteChannel({ id: 'habits' }); } catch (e) { }
+    for (const c of Object.values(CHANNELS)) await LocalNotifications.createChannel({ ...c, visibility: 1, vibration: c.importance >= 3 && !c.sound });
+    for (const id of ['habits', 'h_leise']) { try { await LocalNotifications.deleteChannel({ id }); } catch (e) { } }
     await LocalNotifications.registerActionTypes({ types: [{ id: 'HABIT', actions: [{ id: 'done', title: 'Erledigt ✓' }, { id: 'snooze', title: 'In 15 Min.' }] }, { id: 'ANLASS', actions: [{ id: 'snooze', title: 'In 15 Min.' }] }] });
     await LocalNotifications.addListener('localNotificationActionPerformed', async ev => {
       const x = (ev.notification && ev.notification.extra) || {};
