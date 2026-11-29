@@ -24,7 +24,7 @@ async function save(key, val) { try { await Preferences.set({ key, value: JSON.s
 
 // ---------- state ----------
 let cfg = { token: '', habitDb: '', logDb: '', mode: '' };
-let shop = { items: [], stores: [] }, shopStore = '', shopHidden = new Set(), shopSyncing = false, capKind = 'idea', inboxIds = null;
+let shop = { items: [], stores: [] }, shopStore = '__all', shopHidden = new Set(), shopSyncing = false, capKind = 'idea', inboxIds = null;
 let migrateLocal = false, longPressed = false, entryHid = '', entryDate = '';
 let habits = [], log = {}, queue = {}, slots = {}, history = {}, histAt = 0, view = 'today', items = [];
 let sel = todayIso(), notion = null, syncing = false, lastSync = 0, schemaOk = false;
@@ -197,18 +197,37 @@ async function syncShop(quiet) {
 }
 function renderShop() {
   $('title').textContent = 'Einkauf'; $('ring').hidden = true;
-  const stores = storesList(); if (!stores.includes(shopStore)) shopStore = stores[0];
+  const stores = storesList(); if (shopStore !== ALL && !stores.includes(shopStore)) shopStore = ALL;
   const openN = st => shop.items.filter(i => i.store === st && !i.bought).length;
   $('sub').textContent = shop.items.filter(i => !i.bought).length + ' auf der Liste' + (cfg.shopToken ? ' · gemeinsam' : '');
-  $('stores').innerHTML = stores.map(st => `<button class="store${st === shopStore ? ' on' : ''}" data-store="${esc(st)}"><span>${storeIcon(st)}</span> ${esc(st)}${openN(st) ? ` <b>${openN(st)}</b>` : ''}</button>`).join('') + '<button class="store add" id="addStore" type="button">+ Laden</button>';
+  const allOpen = shop.items.filter(i => !i.bought).length;
+  $('stores').innerHTML = `<button class="store${shopStore === ALL ? ' on' : ''}" data-store="${ALL}">Alle${allOpen ? ` <b>${allOpen}</b>` : ''}</button>` + stores.map(st => `<button class="store${st === shopStore ? ' on' : ''}" data-store="${esc(st)}"><span>${storeIcon(st)}</span> ${esc(st)}${openN(st) ? ` <b>${openN(st)}</b>` : ''}</button>`).join('') + '<button class="store add" id="addStore" type="button">+ Laden</button>';
   const today = todayIso();
-  const open = shop.items.filter(i => i.store === shopStore && !i.bought).sort((a, b) => a.name.localeCompare(b.name));
-  const done = shop.items.filter(i => i.store === shopStore && i.bought && i.boughtAt === today && !shopHidden.has(i.id));
+  const inStore = i => shopStore === ALL || i.store === shopStore;
+  const open = shop.items.filter(i => inStore(i) && !i.bought).sort((a, b) => a.name.localeCompare(b.name));
+  const done = shop.items.filter(i => inStore(i) && i.bought && i.boughtAt === today && !shopHidden.has(i.id));
+  $('shopText').placeholder = shopStore === ALL ? 'Artikel hinzufügen … (Laden wählen)' : 'Artikel für ' + shopStore + ' …';
+  const row = i => `<li class="it${i.bought ? ' ok' : ''}">`;
+  if (shopStore === ALL) {
+    const groups = stores.map(st => ({ st, list: open.concat(done).filter(i => i.store === st) })).filter(g => g.list.length);
+    $('shopList').innerHTML = groups.map(g => `<li class="ghead">${storeIcon(g.st)} ${esc(g.st)}</li>` + g.list.map(i => row(i) + itemInner(i)).join('')).join('') || '<li class="empty">Nichts auf der Liste.</li>';
+  } else
   $('shopList').innerHTML = open.concat(done).map(i => `<li class="it${i.bought ? ' ok' : ''}"><button class="chk sm" data-shop="${i.id}" aria-label="${esc(i.name)} ${i.bought ? 'zurück auf die Liste' : 'gekauft'}"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12.5l4.5 4.5L19 7.5"/></svg></button><span>${esc(i.name)}</span><button class="x" data-sdel="${i.id}" aria-label="löschen">×</button></li>`).join('') || '<li class="empty">Nichts auf der Liste.</li>';
   $('shopDone').hidden = !done.length;
-  const freq = shop.items.filter(i => i.store === shopStore && i.bought && i.count > 0 && (i.boughtAt !== today || shopHidden.has(i.id))).sort((a, b) => b.count - a.count).slice(0, 16);
+  renderSugg();
+  const freq = shop.items.filter(i => inStore(i) && i.bought && i.count > 0 && (i.boughtAt !== today || shopHidden.has(i.id))).sort((a, b) => b.count - a.count).slice(0, 16);
   $('freq').innerHTML = freq.map(i => `<button class="chip" data-again="${i.id}">+ ${esc(i.name)}</button>`).join('');
   $('freqBox').hidden = !freq.length;
+}
+const ALL = '__all';
+function itemInner(i) { return `<button class="chk sm" data-shop="${i.id}" aria-label="${esc(i.name)} ${i.bought ? 'zurück auf die Liste' : 'gekauft'}"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12.5l4.5 4.5L19 7.5"/></svg></button><span>${esc(i.name)}</span><button class="x" data-sdel="${i.id}" aria-label="löschen">×</button></li>`; }
+function renderSugg() {
+  const q = $('shopText').value.trim().toLowerCase();
+  if (q.length < 2) { $('shopSugg').innerHTML = ''; return; }
+  const hits = shop.items.filter(i => i.name.toLowerCase().includes(q)).sort((a, b) => a.bought - b.bought || b.count - a.count).slice(0, 5);
+  $('shopSugg').innerHTML = hits.map(i => i.bought
+    ? `<button type="button" class="sugg" data-again="${i.id}">+ ${esc(i.name)} <small>${storeIcon(i.store)} ${esc(i.store)} · wieder auf die Liste</small></button>`
+    : `<div class="sugg have">✓ ${esc(i.name)} <small>steht schon bei ${storeIcon(i.store)} ${esc(i.store)}</small></div>`).join('');
 }
 async function addShopItem(name, store) {
   name = name.trim(); if (!name) return; const c = shopClient(); if (!c || !cfg.shopDb) { toast('Einkaufsliste noch nicht bereit', true); return; }
@@ -243,7 +262,7 @@ async function saveCapture(e) {
   e.preventDefault();
   const text = $('cText').value.trim(); if (!text) return;
   if (capKind === 'anlass') { const b = $('cWhich').querySelector('.on'); if (!b) { toast('Erst einen Anlass anlegen', true); return; } listAid = b.dataset.aid; addItem(b.dataset.aid, text, $('cKeep').checked); $('capture').close(); return; }
-  if (capKind === 'shop') { const b = $('cStores').querySelector('.on'); $('capture').close(); await addShopItem(text, b ? b.dataset.store : storesList()[0]); toast('Auf der Liste'); return; }
+  if (capKind === 'shop') { const b = $('cStores').querySelector('.on'); $('capture').close(); const st = b ? b.dataset.store : storesList()[0]; await addShopItem(text, st); toast('Auf der Liste: ' + st); return; }
   $('capture').close();
   try {
     if (!inboxIds) { inboxIds = await notion.findInbox(cfg.habitDb); }
@@ -490,7 +509,8 @@ function openCapture(kind, text) {
   const as = anlaesse();
   capKind = kind || (view === 'shop' ? 'shop' : 'idea');
   $('cWhich').innerHTML = as.length ? as.map((a, n) => `<button type="button" class="chip${n === 0 ? ' on' : ''}" data-aid="${a.id}">${esc(a.icon || '📌')} ${esc(a.name)}</button>`).join('') : '<p class="sub">Noch kein Anlass – unten „Neue Gewohnheit / Anlass“, Art „Anlass“.</p>';
-  $('cStores').innerHTML = storesList().map(st => `<button type="button" class="chip${st === (shopStore || storesList()[0]) ? ' on' : ''}" data-store="${esc(st)}">${storeIcon(st)} ${esc(st)}</button>`).join('');
+  const preStore = shopStore && shopStore !== ALL ? shopStore : storesList()[0];
+  $('cStores').innerHTML = storesList().map(st => `<button type="button" class="chip${st === preStore ? ' on' : ''}" data-store="${esc(st)}">${storeIcon(st)} ${esc(st)}</button>`).join('');
   $('cText').value = text || ''; $('cKeep').checked = false; $('cDue').value = '';
   capUI(); $('capture').showModal(); if (!text) setTimeout(() => $('cText').focus(), 50);
 }
@@ -670,7 +690,11 @@ function bind() {
     const b = e.target.closest('[data-store]'); if (b) { shopStore = b.dataset.store; render(); } });
   $('storeForm').addEventListener('submit', async e => { e.preventDefault(); const n = $('storeName').value.trim(); if (!n) return; cfg.extraStores = [...new Set([...(cfg.extraStores || []), n])]; await save('cfg', cfg); shopStore = n; $('storeDlg').close(); render(); });
   $('storeCancel').addEventListener('click', () => $('storeDlg').close());
-  $('shopForm').addEventListener('submit', e => { e.preventDefault(); const v = $('shopText').value; $('shopText').value = ''; addShopItem(v, shopStore); $('shopText').focus(); });
+  $('shopForm').addEventListener('submit', e => { e.preventDefault(); const v = $('shopText').value.trim(); if (!v) return;
+    if (shopStore === ALL) { $('shopText').value = ''; renderSugg(); openCapture('shop', v); return; }
+    $('shopText').value = ''; renderSugg(); addShopItem(v, shopStore); $('shopText').focus(); });
+  $('shopText').addEventListener('input', renderSugg);
+  $('shopSugg').addEventListener('click', e => { const b = e.target.closest('[data-again]'); if (!b) return; const i = shop.items.find(x => x.id === b.dataset.again); if (i) { $('shopText').value = ''; addShopItem(i.name, i.store); } });
   $('shopList').addEventListener('click', e => { const c = e.target.closest('[data-shop]'); if (c) return toggleShop(c.dataset.shop); const x = e.target.closest('[data-sdel]'); if (x) deleteShop(x.dataset.sdel); });
   $('freq').addEventListener('click', e => { const b = e.target.closest('[data-again]'); if (!b) return; const i = shop.items.find(x => x.id === b.dataset.again); if (i) addShopItem(i.name, i.store); });
   $('shopDone').addEventListener('click', () => { for (const i of shop.items) if (i.bought) shopHidden.add(i.id); render(); toast('Eingekauft – erledigt'); });

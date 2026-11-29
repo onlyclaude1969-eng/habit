@@ -111,6 +111,10 @@ textarea{width:100%;font:inherit;font-size:14px;padding:10px;border-radius:12px;
 .shopadd,.addrow2{display:grid;grid-template-columns:minmax(0,1fr) 52px;gap:8px;margin-bottom:10px}.addrow2{grid-template-columns:minmax(0,1fr) auto}
 .shopadd .btn{font-size:24px;padding:0}
 #shopList{background:var(--card)}
+.suggs{display:flex;flex-direction:column;gap:6px;margin:-4px 0 10px}
+.sugg{display:block;width:100%;text-align:left;border:0;background:var(--card);border-radius:12px;padding:10px 12px;font-size:15px;min-height:44px;cursor:pointer}
+.sugg small{display:block;color:var(--mute);font-size:13px}.sugg.have{border-left:4px solid var(--done);cursor:default}
+.ghead{display:block;padding:10px 14px 4px;font-size:13px;font-weight:700;color:var(--mute);border-top:1px solid var(--line)}.ghead:first-child{border-top:0}
 .seg{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:6px;margin-bottom:6px}
 .seg button{border:1px solid var(--line);background:var(--bg);border-radius:12px;padding:10px 6px;min-height:44px;cursor:pointer;font-weight:600}
 .seg button.on{background:var(--acc);color:var(--bg);border-color:var(--acc)}
@@ -192,6 +196,7 @@ button:focus-visible,input:focus-visible,select:focus-visible{outline:3px solid 
   <div id="shopView" hidden>
     <div class="stores" id="stores"></div>
     <form id="shopForm" class="shopadd"><input id="shopText" placeholder="Artikel hinzufügen …" autocomplete="off" enterkeyhint="done"><button class="btn pri" type="submit" aria-label="hinzufügen">+</button></form>
+    <div id="shopSugg" class="suggs"></div>
     <p class="sub" id="shopMsg"></p>
     <ul id="shopList" class="items"></ul>
     <button class="btn wide" id="shopDone" type="button" hidden>Fertig eingekauft – Abgehaktes ausblenden</button>
