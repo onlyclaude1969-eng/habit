@@ -2,7 +2,9 @@ import { Capacitor } from '@capacitor/core';
 import { Preferences } from '@capacitor/preferences';
 import { LocalNotifications } from '@capacitor/local-notifications';
 import { App } from '@capacitor/app';
-import { makeClient, WEEKDAYS, HINTS, KINDS, asEntry } from './notion.js';
+import { registerPlugin } from '@capacitor/core';
+import { makeClient, WEEKDAYS, HINTS, KINDS, asEntry, DEFAULT_STORES } from './notion.js';
+const ShareIn = registerPlugin('ShareIn');
 import { makeLocalStore } from './local.js';
 
 // ---------- helpers ----------
@@ -22,6 +24,7 @@ async function save(key, val) { try { await Preferences.set({ key, value: JSON.s
 
 // ---------- state ----------
 let cfg = { token: '', habitDb: '', logDb: '', mode: '' };
+let shop = { items: [], stores: [] }, shopStore = '', shopHidden = new Set(), shopSyncing = false, capKind = 'idea', inboxIds = null;
 let migrateLocal = false, longPressed = false, entryHid = '', entryDate = '';
 let habits = [], log = {}, queue = {}, slots = {}, history = {}, histAt = 0, view = 'today', items = [];
 let sel = todayIso(), notion = null, syncing = false, lastSync = 0, schemaOk = false;
@@ -167,14 +170,95 @@ async function loadHistory(force) {
 
 function setView(v) {
   view = v;
-  $('todayView').hidden = v !== 'today'; $('allView').hidden = v !== 'all';
+  $('todayView').hidden = v !== 'today'; $('allView').hidden = v !== 'all'; $('shopView').hidden = v !== 'shop';
   for (const b of $('tabs').children) b.classList.toggle('on', b.dataset.view === v);
-  if (v === 'all') loadHistory(); else render();
+  if (v === 'all') loadHistory(); else if (v === 'shop') { render(); syncShop(); } else render();
+}
+
+// ---------- shopping list (shared via its own Notion key if set) ----------
+const STORE_ICONS = { Supermarkt: '🛒', 'Gemüseladen': '🥬', Baumarkt: '🔧', Freitagsmarkt: '🧺', 'Aus dem Ausland': '✈️', Apotheke: '💊' };
+const storeIcon = n => STORE_ICONS[n] || '🏪';
+const shopClient = () => cfg.shopToken ? makeClient(cfg.shopToken) : notion;
+function storesList() {
+  const set = [...(shop.stores.length ? shop.stores : DEFAULT_STORES)];
+  for (const i of shop.items) if (i.store && !set.includes(i.store)) set.push(i.store);
+  for (const x of (cfg.extraStores || [])) if (!set.includes(x)) set.push(x);
+  return set;
+}
+async function syncShop(quiet) {
+  const c = shopClient(); if (!c || shopSyncing) return; shopSyncing = true;
+  try {
+    if (!cfg.shopDb) { cfg.shopDb = await c.ensureShopDb(cfg.habitDb, !cfg.shopToken); await save('cfg', cfg); }
+    if (!cfg.shopDb) { $('shopMsg').textContent = 'Keine Einkaufsliste gefunden. Prüfe den Schlüssel in den Einstellungen.'; return; }
+    shop = await c.shop(cfg.shopDb); await save('shop', shop); $('shopMsg').textContent = '';
+    if (view === 'shop') render();
+  } catch (e) { if (!quiet) toast('Einkaufsliste: ' + (e.code === 'offline' ? 'offline' : e.message), e.code !== 'offline'); }
+  finally { shopSyncing = false; }
+}
+function renderShop() {
+  $('title').textContent = 'Einkauf'; $('ring').hidden = true;
+  const stores = storesList(); if (!stores.includes(shopStore)) shopStore = stores[0];
+  const openN = st => shop.items.filter(i => i.store === st && !i.bought).length;
+  $('sub').textContent = shop.items.filter(i => !i.bought).length + ' auf der Liste' + (cfg.shopToken ? ' · gemeinsam' : '');
+  $('stores').innerHTML = stores.map(st => `<button class="store${st === shopStore ? ' on' : ''}" data-store="${esc(st)}"><span>${storeIcon(st)}</span> ${esc(st)}${openN(st) ? ` <b>${openN(st)}</b>` : ''}</button>`).join('') + '<button class="store add" id="addStore" type="button">+ Laden</button>';
+  const today = todayIso();
+  const open = shop.items.filter(i => i.store === shopStore && !i.bought).sort((a, b) => a.name.localeCompare(b.name));
+  const done = shop.items.filter(i => i.store === shopStore && i.bought && i.boughtAt === today && !shopHidden.has(i.id));
+  $('shopList').innerHTML = open.concat(done).map(i => `<li class="it${i.bought ? ' ok' : ''}"><button class="chk sm" data-shop="${i.id}" aria-label="${esc(i.name)} ${i.bought ? 'zurück auf die Liste' : 'gekauft'}"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12.5l4.5 4.5L19 7.5"/></svg></button><span>${esc(i.name)}</span><button class="x" data-sdel="${i.id}" aria-label="löschen">×</button></li>`).join('') || '<li class="empty">Nichts auf der Liste.</li>';
+  $('shopDone').hidden = !done.length;
+  const freq = shop.items.filter(i => i.store === shopStore && i.bought && i.count > 0 && (i.boughtAt !== today || shopHidden.has(i.id))).sort((a, b) => b.count - a.count).slice(0, 16);
+  $('freq').innerHTML = freq.map(i => `<button class="chip" data-again="${i.id}">+ ${esc(i.name)}</button>`).join('');
+  $('freqBox').hidden = !freq.length;
+}
+async function addShopItem(name, store) {
+  name = name.trim(); if (!name) return; const c = shopClient(); if (!c || !cfg.shopDb) { toast('Einkaufsliste noch nicht bereit', true); return; }
+  const ex = shop.items.find(i => i.store === store && i.name.toLowerCase() === name.toLowerCase());
+  if (ex) { if (ex.bought) { ex.bought = false; shopHidden.delete(ex.id); render(); try { await c.setShop(ex.id, ex); } catch (e) { toast(e.message, true); } } else toast('Steht schon drauf'); return; }
+  const tmp = { id: 'tmp' + Date.now(), name, store, bought: false, boughtAt: '', count: 0 };
+  shop.items.push(tmp); render();
+  try { tmp.id = await c.addShop(cfg.shopDb, name, store); await save('shop', shop); }
+  catch (e) { shop.items = shop.items.filter(i => i !== tmp); render(); toast('Konnte nicht speichern: ' + e.message, true); }
+}
+async function toggleShop(id) {
+  const i = shop.items.find(x => x.id === id); if (!i || id.startsWith('tmp')) return;
+  const prev = { ...i };
+  if (i.bought) { i.bought = false; i.boughtAt = ''; i.count = Math.max(0, i.count - 1); } else { i.bought = true; i.boughtAt = todayIso(); i.count = (i.count || 0) + 1; }
+  render();
+  try { await shopClient().setShop(i.id, i); await save('shop', shop); } catch (e) { Object.assign(i, prev); render(); toast(e.message, true); }
+}
+async function deleteShop(id) {
+  const i = shop.items.find(x => x.id === id); if (!i) return;
+  shop.items = shop.items.filter(x => x !== i); render();
+  try { await shopClient().removeShop(id); await save('shop', shop); } catch (e) { shop.items.push(i); render(); toast(e.message, true); }
+}
+
+// ---------- quick capture: idea / task / shopping / occasion ----------
+function capUI() {
+  for (const b of $('cKinds').children) b.classList.toggle('on', b.dataset.cap === capKind);
+  $('cAnlass').hidden = capKind !== 'anlass'; $('cKeepBox').hidden = capKind !== 'anlass'; $('cShop').hidden = capKind !== 'shop'; $('cDueBox').hidden = capKind !== 'task';
+  $('cText').placeholder = { idea: 'Gedanke, Link …', task: 'Was ist zu tun?', anlass: 'z. B. Geld zurückgeben', shop: 'z. B. Tomaten' }[capKind];
+  $('cSave').textContent = { idea: 'Idee speichern', task: 'Aufgabe speichern', anlass: 'Merken', shop: 'Auf die Liste' }[capKind];
+}
+async function saveCapture(e) {
+  e.preventDefault();
+  const text = $('cText').value.trim(); if (!text) return;
+  if (capKind === 'anlass') { const b = $('cWhich').querySelector('.on'); if (!b) { toast('Erst einen Anlass anlegen', true); return; } listAid = b.dataset.aid; addItem(b.dataset.aid, text, $('cKeep').checked); $('capture').close(); return; }
+  if (capKind === 'shop') { const b = $('cStores').querySelector('.on'); $('capture').close(); await addShopItem(text, b ? b.dataset.store : storesList()[0]); toast('Auf der Liste'); return; }
+  $('capture').close();
+  try {
+    if (!inboxIds) { inboxIds = await notion.findInbox(cfg.habitDb); }
+    await notion.capture(capKind === 'task' ? inboxIds.tasks : inboxIds.ideas, capKind, text, capKind === 'task' ? $('cDue').value : '');
+    toast(capKind === 'task' ? 'Aufgabe gespeichert' : 'Idee gespeichert');
+  } catch (err) {
+    toast((err.status === 404 || err.code === 'object_not_found') ? 'Kein Zugriff auf die Ziel-Datenbank – in Notion für die Verbindung freigeben' : 'Nicht gespeichert: ' + err.message, true);
+    $('cText').value = text; $('capture').showModal();
+  }
 }
 
 // ---------- render ----------
 function render() {
   if (view === 'all') { renderAll(); return; }
+  if (view === 'shop') { renderShop(); return; }
   $('ring').hidden = false;
   const today = todayIso(), dd = new Date(sel + 'T12:00:00');
   $('title').textContent = sel === today ? 'Heute' : wd(sel) + ', ' + dd.getDate() + '.' + (dd.getMonth() + 1) + '.';
@@ -402,11 +486,13 @@ async function deleteItem(id) {
   try { await notion.removeItem(id); await persist(); await reschedule(); }
   catch (e) { items.push(i); renderList(); render(); toast(e.message, true); }
 }
-function openCapture() {
+function openCapture(kind, text) {
   const as = anlaesse();
-  if (!as.length) { openEditor(null); return; }
-  $('cWhich').innerHTML = as.map((a, n) => `<button type="button" class="chip${n === 0 ? ' on' : ''}" data-aid="${a.id}">${esc(a.icon || '📌')} ${esc(a.name)}</button>`).join('');
-  $('cText').value = ''; $('cKeep').checked = false; $('capture').showModal(); setTimeout(() => $('cText').focus(), 50);
+  capKind = kind || (view === 'shop' ? 'shop' : 'idea');
+  $('cWhich').innerHTML = as.length ? as.map((a, n) => `<button type="button" class="chip${n === 0 ? ' on' : ''}" data-aid="${a.id}">${esc(a.icon || '📌')} ${esc(a.name)}</button>`).join('') : '<p class="sub">Noch kein Anlass – unten „Neue Gewohnheit / Anlass“, Art „Anlass“.</p>';
+  $('cStores').innerHTML = storesList().map(st => `<button type="button" class="chip${st === (shopStore || storesList()[0]) ? ' on' : ''}" data-store="${esc(st)}">${storeIcon(st)} ${esc(st)}</button>`).join('');
+  $('cText').value = text || ''; $('cKeep').checked = false; $('cDue').value = '';
+  capUI(); $('capture').showModal(); if (!text) setTimeout(() => $('cText').focus(), 50);
 }
 
 // ---------- editor ----------
@@ -525,6 +611,8 @@ async function migrateToNotion(client, ids) {
     const listDb = await client.ensureListDb(ids.habitDb); ids.listDb = listDb;
     for (const i of data.items) if (map[i.aid] && !i.done) await client.createItem(listDb, map[i.aid], i.text, i.keep);
   }
+  if ((data.shop || []).length) { const sdb = await client.ensureShopDb(ids.habitDb, true); for (const it of data.shop) if (!it.bought) await client.addShop(sdb, it.name, it.store); }
+  if ((data.inbox || []).length) { const ib = await client.findInbox(ids.habitDb); for (const x of data.inbox) await client.capture(x.kind === 'task' ? ib.tasks : ib.ideas, x.kind, x.text, x.due); }
   toast('Übertragen: ' + data.habits.length + ' Einträge, ' + logs.length + ' Häkchen');
 }
 async function startLocal() {
@@ -574,10 +662,26 @@ function bind() {
   $('lClose').addEventListener('click', () => $('listDlg').close());
   $('lEdit').addEventListener('click', () => { const a = habits.find(h => h.id === listAid); $('listDlg').close(); if (a) openEditor(a); });
   $('cWhich').addEventListener('click', e => { const b = e.target.closest('[data-aid]'); if (!b) return; for (const x of $('cWhich').children) x.classList.toggle('on', x === b); });
-  $('cForm').addEventListener('submit', e => { e.preventDefault(); const b = $('cWhich').querySelector('.on'); if (!b || !$('cText').value.trim()) return; listAid = b.dataset.aid; addItem(b.dataset.aid, $('cText').value, $('cKeep').checked); $('capture').close(); });
+  $('cForm').addEventListener('submit', saveCapture);
+  $('cKinds').addEventListener('click', e => { const b = e.target.closest('[data-cap]'); if (b) { capKind = b.dataset.cap; capUI(); } });
+  $('cStores').addEventListener('click', e => { const b = e.target.closest('[data-store]'); if (!b) return; for (const x of $('cStores').children) x.classList.toggle('on', x === b); });
+  $('stores').addEventListener('click', e => {
+    if (e.target.closest('#addStore')) { $('storeName').value = ''; $('storeDlg').showModal(); return; }
+    const b = e.target.closest('[data-store]'); if (b) { shopStore = b.dataset.store; render(); } });
+  $('storeForm').addEventListener('submit', async e => { e.preventDefault(); const n = $('storeName').value.trim(); if (!n) return; cfg.extraStores = [...new Set([...(cfg.extraStores || []), n])]; await save('cfg', cfg); shopStore = n; $('storeDlg').close(); render(); });
+  $('storeCancel').addEventListener('click', () => $('storeDlg').close());
+  $('shopForm').addEventListener('submit', e => { e.preventDefault(); const v = $('shopText').value; $('shopText').value = ''; addShopItem(v, shopStore); $('shopText').focus(); });
+  $('shopList').addEventListener('click', e => { const c = e.target.closest('[data-shop]'); if (c) return toggleShop(c.dataset.shop); const x = e.target.closest('[data-sdel]'); if (x) deleteShop(x.dataset.sdel); });
+  $('freq').addEventListener('click', e => { const b = e.target.closest('[data-again]'); if (!b) return; const i = shop.items.find(x => x.id === b.dataset.again); if (i) addShopItem(i.name, i.store); });
+  $('shopDone').addEventListener('click', () => { for (const i of shop.items) if (i.bought) shopHidden.add(i.id); render(); toast('Eingekauft – erledigt'); });
+  $('shopKeyBtn').addEventListener('click', async () => {
+    const k = $('shopKey').value.trim();
+    cfg.shopToken = k; cfg.shopDb = ''; shop = { items: [], stores: [] }; await save('cfg', cfg); $('shopKey').value = '';
+    $('settings').close(); setView('shop'); toast(k ? 'Verbinde mit gemeinsamer Einkaufsliste …' : 'Einkaufsliste: wieder die eigene');
+  });
   $('cNew').addEventListener('click', () => { $('capture').close(); openEditor(null); });
   $('cCancel').addEventListener('click', () => $('capture').close());
-  $('syncBtn').addEventListener('click', () => sync());
+  $('syncBtn').addEventListener('click', () => { sync(); syncShop(); });
   $('fMode').addEventListener('change', modeUI);
   $('fDays').addEventListener('click', e => { const b = e.target.closest('.chip'); if (b) b.classList.toggle('on'); });
   $('fEmojis').addEventListener('click', e => { const b = e.target.closest('[data-emoji]'); if (!b) return; $('fIcon').value = b.dataset.emoji; for (const x of $('fEmojis').children) x.classList.toggle('on', x === b); });
@@ -598,6 +702,7 @@ function bind() {
   $('settingsBtn').addEventListener('click', () => {
     const loc = cfg.mode === 'local';
     $('setInfo').textContent = loc ? 'Gespeichert nur auf diesem Handy (ohne Notion).' : (lastSync ? 'Mit Notion · zuletzt abgeglichen: ' + new Date(lastSync).toLocaleString('de-DE') : 'Mit Notion · noch nicht abgeglichen');
+    $('shopInfo').textContent = cfg.shopToken ? 'Verbunden mit einer gemeinsamen Einkaufsliste (eigener Schlüssel).' : 'Die Einkaufsliste liegt in deinem eigenen Notion bzw. auf dem Handy.';
     $('localBox').hidden = !loc; $('logoutBtn').hidden = loc; $('notionNote').hidden = loc; $('importBox').hidden = true; $('settings').showModal(); });
   $('localStart').addEventListener('click', startLocal);
   $('toNotion').addEventListener('click', () => { migrateLocal = true; $('settings').close(); showSetup('stToken'); $('setupMsg').textContent = 'Deine bisherigen Einträge werden nach dem Verbinden nach Notion übertragen.'; });
@@ -620,15 +725,16 @@ function bind() {
   });
   $('permBtn').addEventListener('click', () => reschedule());
   if (native) {
-    App.addListener('appStateChange', ({ isActive }) => { if (isActive && notion) { if (sel < addDays(todayIso(), -6)) sel = todayIso(); sync(true); } });
-    App.addListener('backButton', () => { for (const d of ['editor', 'settings', 'detail', 'listDlg', 'capture', 'entryDlg']) if ($(d).open) { $(d).close(); return; } App.exitApp(); });
+    App.addListener('appStateChange', ({ isActive }) => { if (isActive && notion) { if (sel < addDays(todayIso(), -6)) sel = todayIso(); sync(true); syncShop(true); } });
+    ShareIn.addListener('shared', ({ text }) => { if (!text) return; if (!notion) { toast('Erst einrichten, dann teilen', true); return; } for (const d of ['editor', 'settings', 'detail', 'listDlg', 'entryDlg']) if ($(d).open) $(d).close(); if ($('capture').open) $('capture').close(); openCapture('idea', text); });
+    App.addListener('backButton', () => { for (const d of ['editor', 'settings', 'detail', 'listDlg', 'capture', 'entryDlg', 'storeDlg']) if ($(d).open) { $(d).close(); return; } App.exitApp(); });
   }
 }
 
 (async function start() {
   bind();
   cfg = await load('cfg', cfg);
-  habits = await load('habits', []); log = await load('log', {}); queue = await load('queue', {}); slots = await load('slots', {}); items = await load('items', []);
+  habits = await load('habits', []); log = await load('log', {}); queue = await load('queue', {}); slots = await load('slots', {}); items = await load('items', []); shop = await load('shop', shop);
   { const hs = await load('history', {}); history = hs.history || {}; histAt = hs.histAt || 0; }
   if (cfg.mode === 'local') notion = makeLocalStore(); else if (cfg.token) notion = makeClient(cfg.token);
   await setupNotifications();

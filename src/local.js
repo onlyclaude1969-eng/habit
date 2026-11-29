@@ -46,8 +46,19 @@ export function makeLocalStore() {
     async setItem(id, done, doneAt) { await get(); const i = db.items.find(x => x.id === id); if (i) { i.done = done; i.doneAt = doneAt || ''; await put(); } },
     async removeItem(id) { await get(); db.items = db.items.filter(x => x.id !== id); await put(); },
 
+    // shopping list + inbox (phone only)
+    async ensureShopDb() { return 'local'; },
+    async shop() { const d = await get(); return { items: clone(d.shop || []), stores: [] }; },
+    async addShop(_db, name, store) { await get(); db.shop = db.shop || []; const id = newId(); db.shop.push({ id, name, store, bought: false, boughtAt: '', count: 0 }); await put(); return id; },
+    async setShop(id, it) { await get(); const x = (db.shop || []).find(y => y.id === id); if (x) { Object.assign(x, { bought: !!it.bought, boughtAt: it.boughtAt || '', count: it.count || 0 }); await put(); } },
+    async removeShop(id) { await get(); db.shop = (db.shop || []).filter(x => x.id !== id); await put(); },
+    async findInbox() { return { ideas: 'local', tasks: 'local' }; },
+    async capture(_db, kind, text, due) { await get(); db.inbox = db.inbox || []; db.inbox.push({ id: newId(), kind, text, due: due || '', at: new Date().toISOString() }); await put(); },
+    async inbox() { return clone((await get()).inbox || []); },
+    async removeInbox(id) { await get(); db.inbox = (db.inbox || []).filter(x => x.id !== id); await put(); },
+
     // whole database, for export and for moving to Notion
     async dump() { return clone(await get()); },
-    async replace(data) { db = { habits: data.habits || [], logs: data.logs || [], items: data.items || [] }; await put(); },
+    async replace(data) { db = { habits: data.habits || [], logs: data.logs || [], items: data.items || [], shop: data.shop || [], inbox: data.inbox || [] }; await put(); },
   };
 }

@@ -6,6 +6,11 @@ const VERSION = '2022-06-28';
 export const HABIT_DB_TITLE = 'Gewohnheiten';
 export const LOG_DB_TITLE = 'Habit-Log';
 export const LIST_DB_TITLE = 'Anlass-Liste';
+export const SHOP_DB_TITLE = 'Einkaufsliste';
+export const DEFAULT_STORES = ['Supermarkt', 'Gemüseladen', 'Baumarkt', 'Freitagsmarkt', 'Aus dem Ausland'];
+const IDEA_DB_TITLES = ['Notizen & Ideen', 'Ideen', 'Notizen'];
+const TASK_DB_TITLES = ['Alle Aufgaben', 'Aufgaben', 'Tasks'];
+const INBOX_DB_TITLE = 'Eingang';
 export const WEEKDAYS = ['Mo', 'Di', 'Mi', 'Do', 'Fr', 'Sa', 'So'];
 export const HINTS = ['Laut', 'Normal', 'Leise', 'Aus'];
 export const KINDS = [['bool', 'Ja/Nein'], ['num', 'Zahl'], ['list', 'Checkliste']];
@@ -222,6 +227,86 @@ export function makeClient(token) {
       Eintrag: { title: rt(text) }, Anlass: { relation: [{ id: aid }] }, Dauerhaft: { checkbox: !!keep }, Erledigt: { checkbox: false } } }).then(p => p.id.replace(/-/g, '')),
     setItem: (id, done, doneAt) => req('PATCH', `/pages/${id}`, { properties: { Erledigt: { checkbox: done }, 'Erledigt am': { date: doneAt ? { start: doneAt } : null } } }),
     removeItem: (id) => req('PATCH', `/pages/${id}`, { archived: true }),
+
+    // ---- generic helpers ----
+    async findDbByTitles(titles) {
+      for (const t of titles) {
+        const r = await req('POST', '/search', { query: t, filter: { property: 'object', value: 'database' }, page_size: 20 });
+        const hit = (r.results || []).find(d => txt(d.title).replace(/^\W+\s*/u, '').trim() === t || txt(d.title).trim() === t);
+        if (hit) return hit.id;
+      }
+      return '';
+    },
+    async parentPageOf(dbId) {
+      const db = await req('GET', `/databases/${dbId}`);
+      if (!db.parent || db.parent.type !== 'page_id') throw new NotionError(0, 'no_parent', 'Kein Platz gefunden');
+      return db.parent.page_id;
+    },
+
+    // ---- shopping list ----
+    async ensureShopDb(habitDbId, mayCreate) {
+      const id = await this.findDbByTitles([SHOP_DB_TITLE]);
+      if (id || !mayCreate) return id;
+      const made = await req('POST', '/databases', {
+        parent: { type: 'page_id', page_id: await this.parentPageOf(habitDbId) },
+        title: rt(SHOP_DB_TITLE),
+        properties: {
+          Artikel: { title: {} },
+          Laden: { select: { options: DEFAULT_STORES.map(name => ({ name })) } },
+          Gekauft: { checkbox: {} },
+          'Gekauft am': { date: {} },
+          Anzahl: { number: {} },
+        },
+      });
+      return made.id;
+    },
+    async shop(dbId) {
+      const db = await req('GET', `/databases/${dbId}`);
+      const opts = (db.properties && db.properties.Laden && db.properties.Laden.select && db.properties.Laden.select.options || []).map(o => o.name);
+      const items = (await queryAll(dbId)).filter(p => !p.archived && !p.in_trash).map(p => {
+        const P = p.properties || {};
+        return { id: p.id.replace(/-/g, ''), name: txt(P.Artikel && P.Artikel.title), store: (P.Laden && P.Laden.select && P.Laden.select.name) || '',
+          bought: !!(P.Gekauft && P.Gekauft.checkbox), boughtAt: (P['Gekauft am'] && P['Gekauft am'].date && P['Gekauft am'].date.start || '').slice(0, 10),
+          count: (P.Anzahl && P.Anzahl.number) || 0 };
+      }).filter(i => i.name);
+      return { items, stores: opts };
+    },
+    addShop: (dbId, name, store) => req('POST', '/pages', { parent: { database_id: dbId }, properties: {
+      Artikel: { title: rt(name) }, Laden: { select: { name: store } }, Gekauft: { checkbox: false }, Anzahl: { number: 0 } } }).then(p => p.id.replace(/-/g, '')),
+    setShop: (id, it) => req('PATCH', `/pages/${id}`, { properties: { Gekauft: { checkbox: !!it.bought },
+      'Gekauft am': { date: it.boughtAt ? { start: it.boughtAt } : null }, Anzahl: { number: it.count || 0 } } }),
+    removeShop: (id) => req('PATCH', `/pages/${id}`, { archived: true }),
+
+    // ---- quick capture: idea / task ----
+    async findInbox(habitDbId) {
+      let ideas = await this.findDbByTitles(IDEA_DB_TITLES), tasks = await this.findDbByTitles(TASK_DB_TITLES);
+      if (!ideas || !tasks) {
+        let inbox = await this.findDbByTitles([INBOX_DB_TITLE]);
+        if (!inbox && habitDbId) {
+          const made = await req('POST', '/databases', { parent: { type: 'page_id', page_id: await this.parentPageOf(habitDbId) }, title: rt(INBOX_DB_TITLE),
+            properties: { Titel: { title: {} }, Art: { select: { options: [{ name: 'Idee', color: 'yellow' }, { name: 'Aufgabe', color: 'blue' }] } }, Frist: { date: {} } } });
+          inbox = made.id;
+        }
+        ideas = ideas || inbox; tasks = tasks || inbox;
+      }
+      return { ideas, tasks };
+    },
+    async capture(dbId, kind, text, due) {
+      const db = await req('GET', `/databases/${dbId}`);
+      const props = db.properties || {};
+      const titleKey = Object.keys(props).find(k => props[k].type === 'title');
+      const lines = String(text).trim().split('\n');
+      const url = (text.match(/https?:\/\/\S+/) || [])[0];
+      let title = lines[0].trim(); if (title === url && lines[1]) title = lines[1].trim();
+      title = title.slice(0, 180) || 'Notiz';
+      const p = { [titleKey]: { title: rt(title) } };
+      if (props.Art && props.Art.type === 'select') p.Art = { select: { name: kind === 'task' ? 'Aufgabe' : 'Idee' } };
+      if (due) { const dk = ['Due date', 'Frist', 'Fällig', 'Datum'].find(k => props[k] && props[k].type === 'date'); if (dk) p[dk] = { date: { start: due } }; }
+      const rest = String(text).trim();
+      const children = rest !== title ? [{ object: 'block', type: 'paragraph', paragraph: { rich_text: [{ type: 'text', text: { content: rest.slice(0, 1900), link: url && rest === url ? { url } : null } }] } }] : [];
+      if (url && rest !== url) children.push({ object: 'block', type: 'bookmark', bookmark: { url } });
+      return req('POST', '/pages', { parent: { database_id: dbId }, properties: p, children });
+    },
 
     async habits(dbId) { return (await queryAll(dbId)).filter(p => !p.archived && !p.in_trash).map(parseHabit); },
     createHabit: (dbId, h) => req('POST', '/pages', { parent: { database_id: dbId }, properties: habitProps(h) }).then(parseHabit),

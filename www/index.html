@@ -103,7 +103,17 @@ textarea{width:100%;font:inherit;font-size:14px;padding:10px;border-radius:12px;
 .btn.big{font-size:26px;padding:0;min-height:52px}
 .step{display:flex;align-items:center;gap:10px;padding:10px 4px;font-size:16px;color:var(--ink);border-bottom:1px solid var(--line)}
 .step input{width:22px;height:22px;min-height:0}
-.tabs{display:grid;grid-template-columns:1fr 1fr;background:var(--card);border-radius:14px;padding:4px;margin-bottom:14px}
+.tabs{display:grid;grid-template-columns:1fr 1fr 1fr;background:var(--card);border-radius:14px;padding:4px;margin-bottom:14px}
+.stores{display:flex;gap:8px;overflow-x:auto;padding-bottom:6px;margin-bottom:10px;scrollbar-width:none}
+.store{flex:none;border:0;background:var(--card);border-radius:20px;padding:10px 14px;min-height:44px;cursor:pointer;white-space:nowrap}
+.store b{background:var(--task);color:#fff;border-radius:10px;padding:1px 7px;font-size:12px;margin-left:4px}
+.store.on{background:var(--acc);color:var(--bg)}.store.add{background:none;border:1px dashed var(--line);color:var(--mute)}
+.shopadd,.addrow2{display:grid;grid-template-columns:minmax(0,1fr) 52px;gap:8px;margin-bottom:10px}.addrow2{grid-template-columns:minmax(0,1fr) auto}
+.shopadd .btn{font-size:24px;padding:0}
+#shopList{background:var(--card)}
+.seg{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:6px;margin-bottom:6px}
+.seg button{border:1px solid var(--line);background:var(--bg);border-radius:12px;padding:10px 6px;min-height:44px;cursor:pointer;font-weight:600}
+.seg button.on{background:var(--acc);color:var(--bg);border-color:var(--acc)}
 .tabs button{border:0;background:none;border-radius:10px;padding:10px;min-height:44px;font-weight:600;color:var(--mute);cursor:pointer}
 .tabs button.on{background:var(--acc);color:var(--bg)}
 li.all{display:block;padding:12px 14px}
@@ -169,7 +179,7 @@ button:focus-visible,input:focus-visible,select:focus-visible{outline:3px solid 
     <button class="icon" id="syncBtn" aria-label="Mit Notion abgleichen"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><path d="M20 12a8 8 0 0 1-14 5.3M4 12a8 8 0 0 1 14-5.3"/><path d="M18 3v4h-4M6 21v-4h4"/></svg></button>
     <button class="icon" id="settingsBtn" aria-label="Einstellungen"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><path d="M4 7h10M18 7h2M4 17h2M10 17h10"/><circle cx="16" cy="7" r="2"/><circle cx="8" cy="17" r="2"/></svg></button>
   </header>
-  <nav class="tabs" id="tabs"><button class="on" data-view="today">Heute</button><button data-view="all">Alle</button></nav>
+  <nav class="tabs" id="tabs"><button class="on" data-view="today">Heute</button><button data-view="shop">Einkauf</button><button data-view="all">Alle</button></nav>
   <div class="warn" id="permWarn" hidden>Benachrichtigungen sind aus. Ohne sie gibt es keine Erinnerungen.<br><button class="btn" id="permBtn" type="button">Erlauben</button></div>
   <div id="todayView">
   <nav class="days" id="days" aria-label="Tag wählen"></nav>
@@ -178,6 +188,14 @@ button:focus-visible,input:focus-visible,select:focus-visible{outline:3px solid 
   <div id="laterBox" hidden><h2>Fällig in Abständen</h2><div class="later" id="later"></div></div>
   <h2>Letzte 7 Tage · Serie</h2>
   <div class="grid" id="grid"></div>
+  </div>
+  <div id="shopView" hidden>
+    <div class="stores" id="stores"></div>
+    <form id="shopForm" class="shopadd"><input id="shopText" placeholder="Artikel hinzufügen …" autocomplete="off" enterkeyhint="done"><button class="btn pri" type="submit" aria-label="hinzufügen">+</button></form>
+    <p class="sub" id="shopMsg"></p>
+    <ul id="shopList" class="items"></ul>
+    <button class="btn wide" id="shopDone" type="button" hidden>Fertig eingekauft – Abgehaktes ausblenden</button>
+    <div id="freqBox" hidden><h2>Häufig gekauft</h2><div class="chips" id="freq"></div></div>
   </div>
   <div id="allView" hidden>
     <div id="occAllBox" hidden><h2 style="margin-top:0">Anlässe</h2><div id="occAll" class="occs"></div><h2>Gewohnheiten & Aufgaben</h2></div>
@@ -250,12 +268,22 @@ button:focus-visible,input:focus-visible,select:focus-visible{outline:3px solid 
 
 <dialog id="capture">
   <form id="cForm">
-    <h3>Merken für …</h3>
-    <div class="chips" id="cWhich"></div>
+    <div class="seg" id="cKinds"><button type="button" data-cap="idea">💡 Idee</button><button type="button" data-cap="task">✅ Aufgabe</button><button type="button" data-cap="shop">🛒 Einkauf</button><button type="button" data-cap="anlass">📌 Anlass</button></div>
+    <div id="cAnlass" hidden><label>Für welchen Anlass?</label><div class="chips" id="cWhich"></div></div>
+    <div id="cShop" hidden><label>Wo?</label><div class="chips" id="cStores"></div></div>
     <label for="cText">Was?</label>
-    <input id="cText" placeholder="z. B. Salim 2 JOD geben" autocomplete="off">
-    <label class="keep"><input type="checkbox" id="cKeep"> jedes Mal (z. B. Bibel mitnehmen)</label>
-    <div class="btns"><button class="btn del" id="cNew" type="button">Neue Gewohnheit / Anlass</button><button class="btn" id="cCancel" type="button">Abbrechen</button><button class="btn pri" type="submit">Merken</button></div>
+    <textarea id="cText" rows="3" autocomplete="off"></textarea>
+    <div id="cDueBox" hidden><label for="cDue">Frist (optional)</label><input id="cDue" type="date"></div>
+    <label class="keep" id="cKeepBox"><input type="checkbox" id="cKeep"> jedes Mal (z. B. Bibel mitnehmen)</label>
+    <div class="btns"><button class="btn del" id="cNew" type="button">Neue Gewohnheit / Anlass</button><button class="btn" id="cCancel" type="button">Abbrechen</button><button class="btn pri" id="cSave" type="submit">Speichern</button></div>
+  </form>
+</dialog>
+
+<dialog id="storeDlg">
+  <form id="storeForm">
+    <h3>Neuer Laden</h3>
+    <input id="storeName" placeholder="z. B. Apotheke" autocomplete="off">
+    <div class="btns"><button class="btn" id="storeCancel" type="button">Abbrechen</button><button class="btn pri" type="submit">Anlegen</button></div>
   </form>
 </dialog>
 
@@ -279,6 +307,10 @@ button:focus-visible,input:focus-visible,select:focus-visible{outline:3px solid 
   <p class="sub" id="notionNote">Gewohnheiten werden in Notion gespeichert (Datenbanken „Gewohnheiten“ und „Habit-Log“). Erinnerungen plant die App 14 Tage im Voraus – öffne sie also mindestens alle zwei Wochen.</p>
   <p class="sub">Wie laut jede Gewohnheit erinnert, stellst du beim Bearbeiten unter „Erinnerung“ ein. Ton und Vibration der Stufen lassen sich zusätzlich in Android ändern (Apps → Habit → Benachrichtigungen).</p>
   <p class="sub">Kommen Erinnerungen verspätet? Android-Einstellungen → Apps → Habit → Akku → „Nicht eingeschränkt“.</p>
+  <h4>Einkaufsliste</h4>
+  <p class="sub" id="shopInfo"></p>
+  <label for="shopKey">Gemeinsame Liste: Schlüssel eingeben (leer = eigene Liste)</label>
+  <div class="addrow2"><input id="shopKey" type="password" autocomplete="off" placeholder="ntn_…"><button class="btn" id="shopKeyBtn" type="button">Übernehmen</button></div>
   <div id="localBox" hidden>
     <div class="btns" style="margin-top:8px"><button class="btn pri" id="toNotion" type="button">Mit Notion verbinden</button></div>
     <p class="sub">Sicherung: kopiert alle Daten als Text. Bewahre ihn z. B. in einer Notiz auf.</p>
