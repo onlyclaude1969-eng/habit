@@ -277,7 +277,7 @@ async function saveCapture(e) {
   if (capKind === 'shop') { const b = $('cStores').querySelector('.on'); $('capture').close(); const st = b ? b.dataset.store : storesList()[0]; await addShopItem(text, st); toast('Auf der Liste: ' + st); return; }
   $('capture').close();
   try {
-    if (!inboxIds) { inboxIds = await notion.findInbox(cfg.habitDb); }
+    if (!inboxIds || inboxIds.fallback) { inboxIds = await notion.findInbox(cfg.habitDb); }
     await notion.capture(capKind === 'task' ? inboxIds.tasks : inboxIds.ideas, capKind, text, capKind === 'task' ? $('cDue').value : '');
     toast(capKind === 'task' ? 'Aufgabe gespeichert' : 'Idee gespeichert');
   } catch (err) {

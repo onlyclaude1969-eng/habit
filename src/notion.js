@@ -287,7 +287,7 @@ export function makeClient(token) {
             properties: { Titel: { title: {} }, Art: { select: { options: [{ name: 'Idee', color: 'yellow' }, { name: 'Aufgabe', color: 'blue' }] } }, Frist: { date: {} } } });
           inbox = made.id;
         }
-        ideas = ideas || inbox; tasks = tasks || inbox;
+        return { ideas: ideas || inbox, tasks: tasks || inbox, fallback: true };
       }
       return { ideas, tasks };
     },
