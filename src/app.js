@@ -212,7 +212,7 @@ function renderShop() {
     const groups = stores.map(st => ({ st, list: open.concat(done).filter(i => i.store === st) })).filter(g => g.list.length);
     $('shopList').innerHTML = groups.map(g => `<li class="ghead">${storeIcon(g.st)} ${esc(g.st)}</li>` + g.list.map(i => row(i) + itemInner(i)).join('')).join('') || '<li class="empty">Nichts auf der Liste.</li>';
   } else
-  $('shopList').innerHTML = open.concat(done).map(i => `<li class="it${i.bought ? ' ok' : ''}"><button class="chk sm" data-shop="${i.id}" aria-label="${esc(i.name)} ${i.bought ? 'zurück auf die Liste' : 'gekauft'}"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12.5l4.5 4.5L19 7.5"/></svg></button><span>${esc(i.name)}</span><button class="x" data-sdel="${i.id}" aria-label="löschen">×</button></li>`).join('') || '<li class="empty">Nichts auf der Liste.</li>';
+  $('shopList').innerHTML = open.concat(done).map(i => `<li class="it${i.bought ? ' ok' : ''}"><button class="chk sm" data-shop="${i.id}" aria-label="${esc(i.name)} ${i.bought ? 'zurück auf die Liste' : 'gekauft'}"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12.5l4.5 4.5L19 7.5"/></svg></button><button type="button" class="nm" data-smove="${i.id}">${esc(i.name)}</button><button class="x" data-sdel="${i.id}" aria-label="löschen">×</button></li>`).join('') || '<li class="empty">Nichts auf der Liste.</li>';
   $('shopDone').hidden = !done.length;
   renderSugg();
   const freq = shop.items.filter(i => inStore(i) && i.bought && i.count > 0 && (i.boughtAt !== today || shopHidden.has(i.id))).sort((a, b) => b.count - a.count).slice(0, 16);
@@ -220,7 +220,7 @@ function renderShop() {
   $('freqBox').hidden = !freq.length;
 }
 const ALL = '__all';
-function itemInner(i) { return `<button class="chk sm" data-shop="${i.id}" aria-label="${esc(i.name)} ${i.bought ? 'zurück auf die Liste' : 'gekauft'}"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12.5l4.5 4.5L19 7.5"/></svg></button><span>${esc(i.name)}</span><button class="x" data-sdel="${i.id}" aria-label="löschen">×</button></li>`; }
+function itemInner(i) { return `<button class="chk sm" data-shop="${i.id}" aria-label="${esc(i.name)} ${i.bought ? 'zurück auf die Liste' : 'gekauft'}"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12.5l4.5 4.5L19 7.5"/></svg></button><button type="button" class="nm" data-smove="${i.id}">${esc(i.name)}</button><button class="x" data-sdel="${i.id}" aria-label="löschen">×</button></li>`; }
 function renderSugg() {
   const q = $('shopText').value.trim().toLowerCase();
   if (q.length < 2) { $('shopSugg').innerHTML = ''; return; }
@@ -237,6 +237,18 @@ async function addShopItem(name, store) {
   shop.items.push(tmp); render();
   try { tmp.id = await c.addShop(cfg.shopDb, name, store); await save('shop', shop); }
   catch (e) { shop.items = shop.items.filter(i => i !== tmp); render(); toast('Konnte nicht speichern: ' + e.message, true); }
+}
+let moveId = null;
+function openMove(id) {
+  const i = shop.items.find(x => x.id === id); if (!i) return; moveId = id;
+  $('moveTitle').textContent = i.name + ' verschieben nach …';
+  $('moveStores').innerHTML = storesList().map(st => `<button type="button" class="chip${st === i.store ? ' on' : ''}" data-to="${esc(st)}">${storeIcon(st)} ${esc(st)}</button>`).join('');
+  $('moveDlg').showModal();
+}
+async function moveShop(st) {
+  const i = shop.items.find(x => x.id === moveId); $('moveDlg').close(); if (!i || i.store === st) return;
+  const old = i.store; i.store = st; render();
+  try { await shopClient().setShop(i.id, i); await save('shop', shop); toast('Verschoben: ' + st); } catch (e) { i.store = old; render(); toast(e.message, true); }
 }
 async function toggleShop(id) {
   const i = shop.items.find(x => x.id === id); if (!i || id.startsWith('tmp')) return;
@@ -695,7 +707,9 @@ function bind() {
     $('shopText').value = ''; renderSugg(); addShopItem(v, shopStore); $('shopText').focus(); });
   $('shopText').addEventListener('input', renderSugg);
   $('shopSugg').addEventListener('click', e => { const b = e.target.closest('[data-again]'); if (!b) return; const i = shop.items.find(x => x.id === b.dataset.again); if (i) { $('shopText').value = ''; addShopItem(i.name, i.store); } });
-  $('shopList').addEventListener('click', e => { const c = e.target.closest('[data-shop]'); if (c) return toggleShop(c.dataset.shop); const x = e.target.closest('[data-sdel]'); if (x) deleteShop(x.dataset.sdel); });
+  $('shopList').addEventListener('click', e => { const c = e.target.closest('[data-shop]'); if (c) return toggleShop(c.dataset.shop); const x = e.target.closest('[data-sdel]'); if (x) return deleteShop(x.dataset.sdel); const m = e.target.closest('[data-smove]'); if (m) openMove(m.dataset.smove); });
+  $('moveStores').addEventListener('click', e => { const b = e.target.closest('[data-to]'); if (b) moveShop(b.dataset.to); });
+  $('moveCancel').addEventListener('click', () => $('moveDlg').close());
   $('freq').addEventListener('click', e => { const b = e.target.closest('[data-again]'); if (!b) return; const i = shop.items.find(x => x.id === b.dataset.again); if (i) addShopItem(i.name, i.store); });
   $('shopDone').addEventListener('click', () => { for (const i of shop.items) if (i.bought) shopHidden.add(i.id); render(); toast('Eingekauft – erledigt'); });
   $('shopKeyBtn').addEventListener('click', async () => {
@@ -751,7 +765,7 @@ function bind() {
   if (native) {
     App.addListener('appStateChange', ({ isActive }) => { if (isActive && notion) { if (sel < addDays(todayIso(), -6)) sel = todayIso(); sync(true); syncShop(true); } });
     ShareIn.addListener('shared', ({ text }) => { if (!text) return; if (!notion) { toast('Erst einrichten, dann teilen', true); return; } for (const d of ['editor', 'settings', 'detail', 'listDlg', 'entryDlg']) if ($(d).open) $(d).close(); if ($('capture').open) $('capture').close(); openCapture('idea', text); });
-    App.addListener('backButton', () => { for (const d of ['editor', 'settings', 'detail', 'listDlg', 'capture', 'entryDlg', 'storeDlg']) if ($(d).open) { $(d).close(); return; } App.exitApp(); });
+    App.addListener('backButton', () => { for (const d of ['editor', 'settings', 'detail', 'listDlg', 'capture', 'entryDlg', 'storeDlg', 'moveDlg']) if ($(d).open) { $(d).close(); return; } App.exitApp(); });
   }
 }
 

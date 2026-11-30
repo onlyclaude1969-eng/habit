@@ -274,7 +274,7 @@ export function makeClient(token) {
     addShop: (dbId, name, store) => req('POST', '/pages', { parent: { database_id: dbId }, properties: {
       Artikel: { title: rt(name) }, Laden: { select: { name: store } }, Gekauft: { checkbox: false }, Anzahl: { number: 0 } } }).then(p => p.id.replace(/-/g, '')),
     setShop: (id, it) => req('PATCH', `/pages/${id}`, { properties: { Gekauft: { checkbox: !!it.bought },
-      'Gekauft am': { date: it.boughtAt ? { start: it.boughtAt } : null }, Anzahl: { number: it.count || 0 } } }),
+      'Gekauft am': { date: it.boughtAt ? { start: it.boughtAt } : null }, Anzahl: { number: it.count || 0 }, ...(it.store ? { Laden: { select: { name: it.store } } } : {}) } }),
     removeShop: (id) => req('PATCH', `/pages/${id}`, { archived: true }),
 
     // ---- quick capture: idea / task ----

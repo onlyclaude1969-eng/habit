@@ -111,6 +111,7 @@ textarea{width:100%;font:inherit;font-size:14px;padding:10px;border-radius:12px;
 .shopadd,.addrow2{display:grid;grid-template-columns:minmax(0,1fr) 52px;gap:8px;margin-bottom:10px}.addrow2{grid-template-columns:minmax(0,1fr) auto}
 .shopadd .btn{font-size:24px;padding:0}
 #shopList{background:var(--card)}
+.nm{border:0;background:none;text-align:left;font:inherit;color:inherit;padding:10px 0;min-height:44px;cursor:pointer}
 .suggs{display:flex;flex-direction:column;gap:6px;margin:-4px 0 10px}
 .sugg{display:block;width:100%;text-align:left;border:0;background:var(--card);border-radius:12px;padding:10px 12px;font-size:15px;min-height:44px;cursor:pointer}
 .sugg small{display:block;color:var(--mute);font-size:13px}.sugg.have{border-left:4px solid var(--done);cursor:default}
@@ -282,6 +283,12 @@ button:focus-visible,input:focus-visible,select:focus-visible{outline:3px solid 
     <label class="keep" id="cKeepBox"><input type="checkbox" id="cKeep"> jedes Mal (z. B. Bibel mitnehmen)</label>
     <div class="btns"><button class="btn del" id="cNew" type="button">Neue Gewohnheit / Anlass</button><button class="btn" id="cCancel" type="button">Abbrechen</button><button class="btn pri" id="cSave" type="submit">Speichern</button></div>
   </form>
+</dialog>
+
+<dialog id="moveDlg">
+  <h3 id="moveTitle">Verschieben</h3>
+  <div class="chips" id="moveStores"></div>
+  <div class="btns"><button class="btn" id="moveCancel" type="button">Abbrechen</button></div>
 </dialog>
 
 <dialog id="storeDlg">
