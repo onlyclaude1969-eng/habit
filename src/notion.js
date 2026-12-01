@@ -228,6 +228,44 @@ export function makeClient(token) {
     setItem: (id, done, doneAt) => req('PATCH', `/pages/${id}`, { properties: { Erledigt: { checkbox: done }, 'Erledigt am': { date: doneAt ? { start: doneAt } : null } } }),
     removeItem: (id) => req('PATCH', `/pages/${id}`, { archived: true }),
 
+    // ---- occasion items kept as tasks in "Alle Aufgaben" (property "Anlass") ----
+    async taskSetup() {
+      const dbId = await this.findDbByTitles(TASK_DB_TITLES); if (!dbId) return null;
+      let db = await req('GET', `/databases/${dbId}`);
+      const P = db.properties || {}, names = Object.keys(P);
+      const title = names.find(n => P[n].type === 'title'); if (!title) return null;
+      if (!P.Anlass) { db = await req('PATCH', `/databases/${dbId}`, { properties: { Anlass: { select: {} } } }); }
+      else if (P.Anlass.type !== 'select') return null;
+      const spec = { db: dbId, title, status: null, check: null, keep: null };
+      const st = names.find(n => P[n].type === 'status');
+      if (st) {
+        const s = P[st].status, byId = Object.fromEntries((s.options || []).map(o => [o.id, o.name]));
+        const grp = g => { const x = (s.groups || []).find(y => y.name === g); return x && x.option_ids.length ? byId[x.option_ids[0]] : ''; };
+        const done = grp('Complete'), open = grp('To-do') || ((s.options || [])[0] || {}).name;
+        if (done && open) spec.status = { name: st, done, open };
+      }
+      if (!spec.status) spec.check = ['Erledigt', 'Done', 'Fertig'].find(n => P[n] && P[n].type === 'checkbox') || null;
+      if (!spec.status && !spec.check) return null;
+      if (P.Routine && P.Routine.type === 'checkbox') spec.keep = 'Routine';
+      return spec;
+    },
+    async taskItems(spec) {
+      const recent = { timestamp: 'last_edited_time', last_edited_time: { past_week: {} } };
+      const notDone = spec.status ? { property: spec.status.name, status: { does_not_equal: spec.status.done } } : { property: spec.check, checkbox: { equals: false } };
+      const pages = await queryAll(spec.db, { filter: { and: [{ property: 'Anlass', select: { is_not_empty: true } }, { or: [notDone, recent] }] } });
+      return pages.filter(p => !p.archived && !p.in_trash).map(p => {
+        const Q = p.properties || {};
+        const done = spec.status ? ((Q[spec.status.name] || {}).status || {}).name === spec.status.done : !!(Q[spec.check] || {}).checkbox;
+        return { id: p.id.replace(/-/g, ''), anlass: ((Q.Anlass || {}).select || {}).name || '', text: txt(Q[spec.title] && Q[spec.title].title),
+          done, doneAt: done ? (p.last_edited_time || '').slice(0, 10) : '', keep: !!(spec.keep && (Q[spec.keep] || {}).checkbox) };
+      });
+    },
+    createTaskItem: (spec, anlass, text, keep) => req('POST', '/pages', { parent: { database_id: spec.db }, properties: {
+      [spec.title]: { title: rt(text) }, Anlass: { select: { name: anlass } }, ...(keep && spec.keep ? { [spec.keep]: { checkbox: true } } : {}) } }).then(p => p.id.replace(/-/g, '')),
+    setTaskItem: (spec, id, done) => req('PATCH', `/pages/${id}`, { properties: spec.status
+      ? { [spec.status.name]: { status: { name: done ? spec.status.done : spec.status.open } } } : { [spec.check]: { checkbox: !!done } } }),
+    setTaskAnlass: (id, anlass) => req('PATCH', `/pages/${id}`, { properties: { Anlass: { select: { name: anlass } } } }),
+
     // ---- generic helpers ----
     async findDbByTitles(titles) {
       for (const t of titles) {

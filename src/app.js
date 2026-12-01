@@ -27,6 +27,7 @@ let cfg = { token: '', habitDb: '', logDb: '', mode: '' };
 let shop = { items: [], stores: [] }, shopStore = '__all', shopHidden = new Set(), shopSyncing = false, capKind = 'idea', inboxIds = null;
 let migrateLocal = false, longPressed = false, entryHid = '', entryDate = '';
 let habits = [], log = {}, queue = {}, slots = {}, history = {}, histAt = 0, view = 'today', items = [];
+let taskSpec = null, taskChecked = false, keepDone = {};
 let sel = todayIso(), notion = null, syncing = false, lastSync = 0, schemaOk = false;
 const CHANNELS = { Laut: { id: 'h_laut', name: 'Laut (Ton + Pop-up)', importance: 5 }, Normal: { id: 'h_normal', name: 'Normal (Ton)', importance: 3 }, Leise: { id: 'h_still', name: 'Leise (ohne Ton, auch auf dem Sperrbildschirm)', importance: 3, sound: 'silence.wav' } };
 
@@ -349,10 +350,7 @@ async function sync(quiet) {
     await flush();
     const [hs, lg] = await Promise.all([notion.habits(cfg.habitDb), notion.log(cfg.logDb, addDays(todayIso(), -120))]);
     habits = hs;
-    try {
-      if (!cfg.listDb) { cfg.listDb = await notion.ensureListDb(cfg.habitDb); await save('cfg', cfg); }
-      items = await notion.listItems(cfg.listDb);
-    } catch (e) { if (e.code === 'offline') throw e; console.warn('Anlass-Liste', e); }
+    try { await syncItems(); } catch (e) { if (e.code === 'offline') throw e; console.warn('Anlass-Liste', e); }
     for (const k of Object.keys(queue)) { lg[k] = { ...asEntry(queue[k]), id: (lg[k] && lg[k].id) || (log[k] && log[k].id) || '' }; }
     log = lg; lastSync = Date.now();
     await persist(); render(); await reschedule();
@@ -496,11 +494,32 @@ function renderList() {
   its.sort((x, y) => isOk(x) - isOk(y) || x.keep - y.keep);
   $('lItems').innerHTML = its.length ? its.map(i => `<li class="it${isOk(i) ? ' ok' : ''}"><button class="chk sm" data-item="${i.id}" aria-label="abhaken"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12.5l4.5 4.5L19 7.5"/></svg></button><span>${esc(i.text)}${i.keep ? ' <small>🔁 jedes Mal</small>' : ''}</span><button class="x" data-del="${i.id}" aria-label="entfernen">×</button></li>`).join('') : '<li class="empty">Nichts offen. Unten etwas eintragen.</li>';
 }
+// Occasion items live in "Alle Aufgaben" (property Anlass) when that database is reachable,
+// otherwise in the app's own Anlass-Liste.
+const anlassName = aid => (habits.find(h => h.id === aid) || {}).name || '';
+const anlassId = n => (habits.find(h => h.art === 'Anlass' && h.name.trim().toLowerCase() === String(n).trim().toLowerCase()) || {}).id || '';
+async function syncItems() {
+  if (!notion.local && !taskChecked) { taskSpec = await notion.taskSetup().catch(e => { if (e.code === 'offline') throw e; return null; }); taskChecked = true; }
+  if (!taskSpec) {
+    if (!cfg.listDb) { cfg.listDb = await notion.ensureListDb(cfg.habitDb); await save('cfg', cfg); }
+    items = await notion.listItems(cfg.listDb); return;
+  }
+  if (cfg.listDb && cfg.listDb !== 'local' && !cfg.listMoved) {   // one-time move of the old list
+    for (const i of await notion.listItems(cfg.listDb)) {
+      const n = anlassName(i.aid);
+      if (n && !i.done) await notion.createTaskItem(taskSpec, n, i.text, i.keep);
+      await notion.removeItem(i.id);
+    }
+    cfg.listMoved = true; await save('cfg', cfg);
+  }
+  const d = todayIso();
+  items = (await notion.taskItems(taskSpec)).map(i => ({ ...i, aid: anlassId(i.anlass), doneAt: i.keep ? (keepDone[i.id] === d ? d : '') : i.doneAt })).filter(i => i.aid);
+}
 async function addItem(aid, text, keep) {
   if (!text.trim() || !notion) return;
   const tmp = { id: 'tmp' + Date.now(), aid, text: text.trim(), done: false, doneAt: '', keep };
   items.push(tmp); renderList(); render();
-  try { tmp.id = await notion.createItem(cfg.listDb, aid, tmp.text, keep); await persist(); await reschedule(); toast('Gemerkt'); }
+  try { tmp.id = taskSpec ? await notion.createTaskItem(taskSpec, anlassName(aid), tmp.text, keep) : await notion.createItem(cfg.listDb, aid, tmp.text, keep); await persist(); await reschedule(); toast('Gemerkt'); }
   catch (e) { items = items.filter(i => i !== tmp); renderList(); render(); toast('Konnte nicht speichern: ' + e.message, true); }
 }
 async function toggleItem(id) {
@@ -508,7 +527,11 @@ async function toggleItem(id) {
   const d = todayIso(), prev = { ...i };
   if (i.keep) { i.doneAt = i.doneAt === d ? '' : d; } else { i.done = !i.done; i.doneAt = i.done ? d : ''; }
   renderList(); render();
-  try { await notion.setItem(i.id, i.keep ? false : i.done, i.doneAt); await persist(); await reschedule(); }
+  try {
+    if (!taskSpec) await notion.setItem(i.id, i.keep ? false : i.done, i.doneAt);
+    else if (i.keep) { if (i.doneAt) keepDone[i.id] = i.doneAt; else delete keepDone[i.id]; await save('keepDone', keepDone); }
+    else await notion.setTaskItem(taskSpec, i.id, i.done);
+    await persist(); await reschedule(); }
   catch (e) { Object.assign(i, prev); renderList(); render(); toast(e.message, true); }
 }
 async function deleteItem(id) {
@@ -563,7 +586,9 @@ async function saveEditor(e) {
   else { h.interval = 0; h.next = ''; h.days = [...$('fDays').querySelectorAll('.on')].map(b => b.dataset.day); if (!h.days.length && h.art !== 'Anlass') { toast('Mindestens einen Tag wählen', true); return; } }
   $('saveBtn').disabled = true;
   try {
+    const old = h.id && habits.find(x => x.id === h.id);
     const saved = h.id ? await notion.updateHabit(h) : await notion.createHabit(cfg.habitDb, h);
+    if (taskSpec && old && old.art === 'Anlass' && old.name !== saved.name) for (const i of items.filter(x => x.aid === saved.id)) await notion.setTaskAnlass(i.id, saved.name).catch(() => {});
     habits = habits.filter(x => x.id !== saved.id).concat(saved);
     $('editor').close(); await persist(); render(); await reschedule(); toast('Gespeichert');
   } catch (err) { toast('Konnte nicht speichern: ' + err.message, true); }
@@ -772,7 +797,7 @@ function bind() {
 (async function start() {
   bind();
   cfg = await load('cfg', cfg);
-  habits = await load('habits', []); log = await load('log', {}); queue = await load('queue', {}); slots = await load('slots', {}); items = await load('items', []); shop = await load('shop', shop);
+  habits = await load('habits', []); log = await load('log', {}); queue = await load('queue', {}); slots = await load('slots', {}); items = await load('items', []); keepDone = await load('keepDone', {}); shop = await load('shop', shop);
   { const hs = await load('history', {}); history = hs.history || {}; histAt = hs.histAt || 0; }
   if (cfg.mode === 'local') notion = makeLocalStore(); else if (cfg.token) notion = makeClient(cfg.token);
   await setupNotifications();
