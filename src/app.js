@@ -28,7 +28,7 @@ let shop = { items: [], stores: [] }, shopStore = '__all', shopHidden = new Set(
 let migrateLocal = false, longPressed = false, entryHid = '', entryDate = '';
 let habits = [], log = {}, queue = {}, slots = {}, history = {}, histAt = 0, view = 'today', items = [];
 let taskSpec = null, taskChecked = false, keepDone = {};
-let shopPropsOk = false, itemEdit = null, capPhoto = null;
+let shopPropsOk = false, itemEdit = null;
 let routines = [], routineSpec = null, routineChecked = false, routineOpen = null;
 let sel = todayIso(), notion = null, syncing = false, lastSync = 0, schemaOk = false;
 const CHANNELS = { Laut: { id: 'h_laut', name: 'Laut (Ton + Pop-up)', importance: 5 }, Normal: { id: 'h_normal', name: 'Normal (Ton)', importance: 3 }, Leise: { id: 'h_still', name: 'Leise (ohne Ton, auch auf dem Sperrbildschirm)', importance: 3, sound: 'silence.wav' } };
@@ -193,7 +193,7 @@ async function syncShop(quiet) {
   try {
     if (!cfg.shopDb) { cfg.shopDb = await c.ensureShopDb(cfg.habitDb, !cfg.shopToken); await save('cfg', cfg); }
     if (!cfg.shopDb) { $('shopMsg').textContent = 'Keine Einkaufsliste gefunden. Prüfe den Schlüssel in den Einstellungen.'; return; }
-    if (!shopPropsOk && c.ensureProps) { try { await c.ensureProps(cfg.shopDb, { Notiz: { rich_text: {} }, Foto: { files: {} } }); } catch (e) { if (e.code === 'offline') throw e; } shopPropsOk = true; }
+    if (!shopPropsOk && c.ensureProps) { try { await c.ensureProps(cfg.shopDb, { Notiz: { rich_text: {} }, Foto: { files: {} }, Fotos: { number: {} } }); } catch (e) { if (e.code === 'offline') throw e; } shopPropsOk = true; }
     shop = await c.shop(cfg.shopDb); await save('shop', shop); $('shopMsg').textContent = '';
     if (view === 'shop') render();
   } catch (e) { if (!quiet) toast('Einkaufsliste: ' + (e.code === 'offline' ? 'offline' : e.message), e.code !== 'offline'); }
@@ -216,7 +216,7 @@ function renderShop() {
     const groups = stores.map(st => ({ st, list: open.concat(done).filter(i => i.store === st) })).filter(g => g.list.length);
     $('shopList').innerHTML = groups.map(g => `<li class="ghead">${storeIcon(g.st)} ${esc(g.st)}</li>` + g.list.map(i => row(i) + itemInner(i)).join('')).join('') || '<li class="empty">Nichts auf der Liste.</li>';
   } else
-  $('shopList').innerHTML = open.concat(done).map(i => `<li class="it${i.bought ? ' ok' : ''}"><button class="chk sm" data-shop="${i.id}" aria-label="${esc(i.name)} ${i.bought ? 'zurück auf die Liste' : 'gekauft'}"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12.5l4.5 4.5L19 7.5"/></svg></button><button type="button" class="nm" data-smove="${i.id}">${shopLabel(i)}</button>${i.photo ? `<button type="button" class="ph" data-sphoto="${i.id}" aria-label="Foto ansehen">📷</button>` : ''}<button class="x" data-sdel="${i.id}" aria-label="löschen">×</button></li>`).join('') || '<li class="empty">Nichts auf der Liste.</li>';
+  $('shopList').innerHTML = open.concat(done).map(i => `<li class="it${i.bought ? ' ok' : ''}"><button class="chk sm" data-shop="${i.id}" aria-label="${esc(i.name)} ${i.bought ? 'zurück auf die Liste' : 'gekauft'}"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12.5l4.5 4.5L19 7.5"/></svg></button><button type="button" class="nm" data-smove="${i.id}">${shopLabel(i)}</button>${photoCount(i) ? `<button type="button" class="ph" data-sphoto="${i.id}" aria-label="Fotos ansehen">📷${photoCount(i) > 1 ? '<small>' + photoCount(i) + '</small>' : ''}</button>` : ''}<button class="x" data-sdel="${i.id}" aria-label="löschen">×</button></li>`).join('') || '<li class="empty">Nichts auf der Liste.</li>';
   $('shopDone').hidden = !done.length;
   renderSugg();
   const freq = shop.items.filter(i => inStore(i) && i.bought && i.count > 0 && (i.boughtAt !== today || shopHidden.has(i.id))).sort((a, b) => b.count - a.count).slice(0, 16);
@@ -225,7 +225,7 @@ function renderShop() {
 }
 const ALL = '__all';
 function shopLabel(i) { return esc(i.name) + (i.note ? `<small class="nt">${esc(i.note)}</small>` : ''); }
-function itemInner(i) { return `<button class="chk sm" data-shop="${i.id}" aria-label="${esc(i.name)} ${i.bought ? 'zurück auf die Liste' : 'gekauft'}"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12.5l4.5 4.5L19 7.5"/></svg></button><button type="button" class="nm" data-smove="${i.id}">${shopLabel(i)}</button>${i.photo ? `<button type="button" class="ph" data-sphoto="${i.id}" aria-label="Foto ansehen">📷</button>` : ''}<button class="x" data-sdel="${i.id}" aria-label="löschen">×</button></li>`; }
+function itemInner(i) { return `<button class="chk sm" data-shop="${i.id}" aria-label="${esc(i.name)} ${i.bought ? 'zurück auf die Liste' : 'gekauft'}"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12.5l4.5 4.5L19 7.5"/></svg></button><button type="button" class="nm" data-smove="${i.id}">${shopLabel(i)}</button>${photoCount(i) ? `<button type="button" class="ph" data-sphoto="${i.id}" aria-label="Fotos ansehen">📷${photoCount(i) > 1 ? '<small>' + photoCount(i) + '</small>' : ''}</button>` : ''}<button class="x" data-sdel="${i.id}" aria-label="löschen">×</button></li>`; }
 function renderSugg() {
   const q = $('shopText').value.trim().toLowerCase();
   if (q.length < 2) { $('shopSugg').innerHTML = ''; return; }
@@ -279,18 +279,18 @@ function capUI() {
 async function saveCapture(e) {
   e.preventDefault();
   const text = $('cText').value.trim(); if (!text) return;
-  const photo = capPhoto; capPhoto = null; capPhotoUI();
+  const photos = capPhotos; capPhotos = []; capPhotoUI();
   const [first, ...rest] = text.split('\n'), note = rest.join('\n').trim();
   if (capKind === 'anlass') { const b = $('cWhich').querySelector('.on'); if (!b) { toast('Erst einen Anlass anlegen', true); return; } listAid = b.dataset.aid; $('capture').close();
-    const id = await addItem(b.dataset.aid, first.trim(), $('cKeep').checked, note); if (id && photo) await attachPhoto('anlass', id, photo); return; }
+    const id = await addItem(b.dataset.aid, first.trim(), $('cKeep').checked, note); if (id && photos.length) await addPhotos('anlass', id, photos); return; }
   if (capKind === 'shop') { const b = $('cStores').querySelector('.on'); $('capture').close(); const st = b ? b.dataset.store : storesList()[0];
-    const id = await addShopItem(first.trim(), st, note); toast('Auf der Liste: ' + st); if (id && photo) await attachPhoto('shop', id, photo); return; }
+    const id = await addShopItem(first.trim(), st, note); toast('Auf der Liste: ' + st); if (id && photos.length) await addPhotos('shop', id, photos); return; }
   $('capture').close();
   try {
     if (!inboxIds || inboxIds.fallback) { inboxIds = await notion.findInbox(cfg.habitDb); }
     const pg = await notion.capture(capKind === 'task' ? inboxIds.tasks : inboxIds.ideas, capKind, text, capKind === 'task' ? $('cDue').value : '');
-    if (photo && pg && pg.id && !notion.local) {
-      try { const uid = await notion.uploadPhoto(photo, 'foto-' + todayIso() + '.jpg'); if (pg.photoProp) await notion.setPhoto(pg.id, pg.photoProp, uid, 'foto.jpg'); else await notion.addPhotoBlock(pg.id, uid); }
+    if (photos.length && pg && pg.id && !notion.local) {
+      try { for (const bl of photos) await notion.addPhotoBlock(pg.id, await notion.uploadPhoto(bl, 'foto-' + todayIso() + '.jpg')); }
       catch (err) { toast('Gespeichert, aber Foto nicht: ' + err.message, true); return; }
     }
     toast(capKind === 'task' ? 'Aufgabe gespeichert' : 'Idee gespeichert');
@@ -526,7 +526,7 @@ function renderList() {
   const its = items.filter(i => i.aid === listAid && (i.keep || !i.done || i.doneAt === d));
   const isOk = i => i.keep ? i.doneAt === d : i.done;
   its.sort((x, y) => isOk(x) - isOk(y) || x.keep - y.keep);
-  $('lItems').innerHTML = its.length ? its.map(i => `<li class="it${isOk(i) ? ' ok' : ''}"><button class="chk sm" data-item="${i.id}" aria-label="abhaken"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12.5l4.5 4.5L19 7.5"/></svg></button><button type="button" class="nm" data-iedit="${i.id}">${esc(i.text)}${i.keep ? ' <small>🔁 jedes Mal</small>' : ''}${i.note ? `<small class="nt">${esc(i.note)}</small>` : ''}</button>${i.photo ? `<button type="button" class="ph" data-iphoto="${i.id}" aria-label="Foto ansehen">📷</button>` : ''}<button class="x" data-del="${i.id}" aria-label="entfernen">×</button></li>`).join('') : '<li class="empty">Nichts offen. Unten etwas eintragen.</li>';
+  $('lItems').innerHTML = its.length ? its.map(i => `<li class="it${isOk(i) ? ' ok' : ''}"><button class="chk sm" data-item="${i.id}" aria-label="abhaken"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12.5l4.5 4.5L19 7.5"/></svg></button><button type="button" class="nm" data-iedit="${i.id}">${esc(i.text)}${i.keep ? ' <small>🔁 jedes Mal</small>' : ''}${i.note ? `<small class="nt">${esc(i.note)}</small>` : ''}</button>${photoCount(i) ? `<button type="button" class="ph" data-iphoto="${i.id}" aria-label="Fotos ansehen">📷${photoCount(i) > 1 ? '<small>' + photoCount(i) + '</small>' : ''}</button>` : ''}<button class="x" data-del="${i.id}" aria-label="entfernen">×</button></li>`).join('') : '<li class="empty">Nichts offen. Unten etwas eintragen.</li>';
 }
 // Occasion items live in "Alle Aufgaben" (property Anlass) when that database is reachable,
 // otherwise in the app's own Anlass-Liste.
@@ -616,7 +616,10 @@ async function addItem(aid, text, keep, note) {
 }
 
 // ---------- notes & photos on shopping / occasion items ----------
-const canPhoto = kind => kind === 'shop' ? !!(shopClient() && shopClient().uploadPhoto) : !!(taskSpec && taskSpec.photo && !notion.local);
+const canPhoto = kind => kind === 'shop' ? !!(shopClient() && shopClient().uploadPhoto) : !!(taskSpec && taskSpec.count && !notion.local);
+const photoCount = i => (i.nPhotos || 0) + (i.photo ? 1 : 0);
+const photoClient = kind => kind === 'shop' ? shopClient() : notion;
+const findItem = (kind, id) => kind === 'shop' ? shop.items.find(x => x.id === id) : items.find(x => x.id === id);
 async function shrinkPhoto(file) {
   const bmp = await createImageBitmap(file), k = Math.min(1, 1600 / Math.max(bmp.width, bmp.height));
   const c = document.createElement('canvas'); c.width = Math.round(bmp.width * k); c.height = Math.round(bmp.height * k);
@@ -624,68 +627,87 @@ async function shrinkPhoto(file) {
   return new Promise(r => c.toBlob(r, 'image/jpeg', 0.8));
 }
 let photoResolve = null;
-function pickPhoto(camera) {
+function pickPhotos(camera) {   // resolves to a list of shrunk JPEG blobs (gallery allows several)
   return new Promise(res => { photoResolve = res; const inp = $(camera ? 'fileCam' : 'fileGal'); inp.value = ''; inp.click(); });
 }
 async function onPhotoFile(e) {
-  const f = e.target.files && e.target.files[0], r = photoResolve; photoResolve = null; if (!r) return;
-  if (!f) return r(null);
-  try { r(await shrinkPhoto(f)); } catch (err) { toast('Foto konnte nicht gelesen werden', true); r(null); }
+  const fs = [...(e.target.files || [])].slice(0, 10), r = photoResolve; photoResolve = null; if (!r) return;
+  const out = []; for (const f of fs) { try { out.push(await shrinkPhoto(f)); } catch (err) { toast('Ein Foto konnte nicht gelesen werden', true); } }
+  r(out);
 }
-async function attachPhoto(kind, id, blob) {
-  if (!blob || !canPhoto(kind) || !id || id.startsWith('tmp')) return;
-  const c = kind === 'shop' ? shopClient() : notion, it = kind === 'shop' ? shop.items.find(x => x.id === id) : items.find(x => x.id === id);
-  toast('Foto wird hochgeladen …');
+// photos live as image blocks inside the Notion page; "Fotos" counts them for the list. An older single photo may sit in "Foto".
+async function addPhotos(kind, id, blobs) {
+  if (!blobs.length || !canPhoto(kind) || !id || id.startsWith('tmp')) return;
+  const c = photoClient(kind), it = findItem(kind, id); let n = 0;
+  toast(blobs.length === 1 ? 'Foto wird hochgeladen …' : blobs.length + ' Fotos werden hochgeladen …');
   try {
-    const uid = await c.uploadPhoto(blob, 'foto-' + todayIso() + '.jpg');
-    const ph = await c.setPhoto(id, kind === 'shop' ? 'Foto' : taskSpec.photo, uid, 'foto.jpg');
-    if (it) it.photo = ph || { url: URL.createObjectURL(blob), name: 'foto.jpg' };
-    if (kind === 'shop') await save('shop', shop); else await persist();
-    render(); if ($('listDlg').open) renderList(); toast('Foto gespeichert');
-  } catch (err) { toast('Foto nicht gespeichert: ' + err.message, true); }
+    for (const bl of blobs) { const uid = await c.uploadPhoto(bl, 'foto-' + todayIso() + '.jpg'); await c.addPhotoBlock(id, uid); n++; }
+  } catch (err) { toast((n ? n + ' gespeichert, Rest nicht: ' : 'Foto nicht gespeichert: ') + err.message, true); }
+  if (!n) return;
+  if (it) it.nPhotos = (it.nPhotos || 0) + n;
+  try { await c.setCount(id, kind === 'shop' ? 'Fotos' : taskSpec.count, it ? it.nPhotos : n); } catch (e) { }
+  if (kind === 'shop') await save('shop', shop); else await persist();
+  render(); if ($('listDlg').open) renderList(); if (n === blobs.length) toast(n === 1 ? 'Foto gespeichert' : n + ' Fotos gespeichert');
 }
-function showPhoto(ph) {
-  if (!ph || !ph.url) return;
-  $('pImg').src = ph.url; $('pImg').onerror = () => { $('photoDlg').close(); toast('Foto nicht erreichbar – einmal aktualisieren (🔄)', true); };
-  $('photoDlg').showModal();
+async function loadPhotos(kind, it) {
+  const list = await photoClient(kind).listPhotoBlocks(it.id);
+  return (it.photo ? [{ legacy: true, url: it.photo.url }] : []).concat(list);
+}
+async function showPhotos(kind, id) {
+  const it = findItem(kind, id); if (!it) return;
+  $('pList').innerHTML = '<p class="sub">Fotos werden geladen …</p>'; $('photoDlg').showModal();
+  try {
+    const ps = await loadPhotos(kind, it);
+    $('pList').innerHTML = ps.map(p => `<img src="${esc(p.url)}" alt="Foto">`).join('') || '<p class="sub">Keine Fotos gefunden.</p>';
+  } catch (e) { $('pList').innerHTML = '<p class="sub">' + (e.code === 'offline' ? 'Offline – Fotos brauchen Internet.' : 'Fotos nicht ladbar: ' + esc(e.message)) + '</p>'; }
 }
 function openItemEdit(kind, id) {
-  const it = kind === 'shop' ? shop.items.find(x => x.id === id) : items.find(x => x.id === id);
+  const it = findItem(kind, id);
   if (!it || id.startsWith('tmp')) return;
   if (kind === 'anlass' && !taskSpec) return;   // old Anlass-Liste: no notes/photos
-  itemEdit = { kind, id, photo: null, drop: false };
+  itemEdit = { kind, id, have: [], add: [], drop: new Set(), loading: false };
   $('iName').value = kind === 'shop' ? it.name : it.text; $('iNote').value = it.note || '';
   $('iStoreBox').hidden = kind !== 'shop';
   if (kind === 'shop') $('iStores').innerHTML = storesList().map(st => `<button type="button" class="chip${st === it.store ? ' on' : ''}" data-store="${esc(st)}">${storeIcon(st)} ${esc(st)}</button>`).join('');
-  $('iPhotoBox').hidden = !canPhoto(kind); itemPhotoUI(it.photo);
+  $('iPhotoBox').hidden = !canPhoto(kind); itemPhotoUI();
   $('itemDlg').showModal();
+  if (canPhoto(kind) && photoCount(it)) {
+    itemEdit.loading = true; itemPhotoUI(); const ed = itemEdit;
+    loadPhotos(kind, it).then(ps => { ed.have = ps; }).catch(() => { }).finally(() => { ed.loading = false; if (itemEdit === ed) itemPhotoUI(); });
+  }
 }
-function itemPhotoUI(cur) {
-  const src = itemEdit.photo ? URL.createObjectURL(itemEdit.photo) : (!itemEdit.drop && cur ? cur.url : '');
-  $('iImg').hidden = !src; if (src) $('iImg').src = src;
-  $('iNoPhoto').hidden = !src;
+function itemPhotoUI() {
+  const ed = itemEdit; if (!ed) return;
+  ed.addUrls = ed.addUrls || new Map();
+  const have = ed.have.map((p, n) => ed.drop.has(n) ? '' : `<span class="pt"><img class="thumb" src="${esc(p.url)}" alt="Foto" data-big="${esc(p.url)}"><button type="button" class="px" data-drop="${n}" aria-label="Foto entfernen">×</button></span>`).join('');
+  const add = ed.add.map((b, n) => { if (!ed.addUrls.has(b)) ed.addUrls.set(b, URL.createObjectURL(b)); const u = ed.addUrls.get(b);
+    return `<span class="pt"><img class="thumb" src="${u}" alt="neues Foto" data-big="${u}"><button type="button" class="px" data-unadd="${n}" aria-label="Foto entfernen">×</button></span>`; }).join('');
+  $('iThumbs').innerHTML = (ed.loading ? '<span class="sub">Fotos laden …</span>' : '') + have + add;
 }
 async function saveItemEdit(e) {
   e.preventDefault(); const ed = itemEdit; if (!ed) return;
   const name = $('iName').value.trim(), note = $('iNote').value.trim(); if (!name) { toast('Name fehlt', true); return; }
   $('itemDlg').close();
-  if (ed.kind === 'shop') {
-    const i = shop.items.find(x => x.id === ed.id); if (!i) return;
-    const b = $('iStores').querySelector('.on'), old = { ...i };
-    Object.assign(i, { name, note, store: b ? b.dataset.store : i.store }); if (ed.drop) i.photo = null; render();
-    try { await shopClient().editShop(i.id, i); if (ed.drop && !ed.photo) await shopClient().setPhoto(i.id, 'Foto', null); await save('shop', shop); }
-    catch (err) { Object.assign(i, old); render(); toast('Nicht gespeichert: ' + err.message, true); return; }
-  } else {
-    const i = items.find(x => x.id === ed.id); if (!i) return;
-    const old = { ...i }; Object.assign(i, { text: name, note }); if (ed.drop) i.photo = null; renderList(); render();
-    try { await notion.editTaskItem(taskSpec, i.id, i); if (ed.drop && !ed.photo) await notion.setPhoto(i.id, taskSpec.photo, null); await persist(); }
-    catch (err) { Object.assign(i, old); renderList(); render(); toast('Nicht gespeichert: ' + err.message, true); return; }
-  }
-  if (ed.photo) await attachPhoto(ed.kind, ed.id, ed.photo);
+  const i = findItem(ed.kind, ed.id); if (!i) return;
+  const c = photoClient(ed.kind), old = { ...i };
+  if (ed.kind === 'shop') { const b = $('iStores').querySelector('.on'); Object.assign(i, { name, note, store: b ? b.dataset.store : i.store }); }
+  else Object.assign(i, { text: name, note });
+  render(); if ($('listDlg').open) renderList();
+  try {
+    if (ed.kind === 'shop') await c.editShop(i.id, i); else await c.editTaskItem(taskSpec, i.id, i);
+    let removed = 0;
+    for (const n of ed.drop) { const p = ed.have[n]; if (!p) continue;
+      if (p.legacy) { await c.setPhoto(i.id, ed.kind === 'shop' ? 'Foto' : taskSpec.photo, null); i.photo = null; }
+      else { await c.removeBlock(p.block); removed++; } }
+    if (removed) { i.nPhotos = Math.max(0, (i.nPhotos || 0) - removed); await c.setCount(i.id, ed.kind === 'shop' ? 'Fotos' : taskSpec.count, i.nPhotos); }
+    if (ed.kind === 'shop') await save('shop', shop); else await persist();
+    render(); if ($('listDlg').open) renderList();
+  } catch (err) { Object.assign(i, old); render(); toast('Nicht gespeichert: ' + err.message, true); return; }
+  if (ed.add.length) await addPhotos(ed.kind, ed.id, ed.add);
 }
+let capPhotos = [];
 function capPhotoUI() {
-  $('cImg').hidden = !capPhoto; if (capPhoto) $('cImg').src = URL.createObjectURL(capPhoto);
-  $('cNoPhoto').hidden = !capPhoto;
+  $('cThumbs').innerHTML = capPhotos.map((b, n) => `<span class="pt"><img class="thumb" src="${URL.createObjectURL(b)}" alt="Foto"><button type="button" class="px" data-cdrop="${n}" aria-label="Foto entfernen">×</button></span>`).join('');
   $('cPhotoBox').hidden = notion.local && !(capKind === 'shop' && canPhoto('shop'));
 }
 async function toggleItem(id) {
@@ -712,7 +734,7 @@ function openCapture(kind, text) {
   $('cWhich').innerHTML = as.length ? as.map((a, n) => `<button type="button" class="chip${n === 0 ? ' on' : ''}" data-aid="${a.id}">${esc(a.icon || '📌')} ${esc(a.name)}</button>`).join('') : '<p class="sub">Noch kein Anlass – unten „Neue Gewohnheit / Anlass“, Art „Anlass“.</p>';
   const preStore = shopStore && shopStore !== ALL ? shopStore : storesList()[0];
   $('cStores').innerHTML = storesList().map(st => `<button type="button" class="chip${st === preStore ? ' on' : ''}" data-store="${esc(st)}">${storeIcon(st)} ${esc(st)}</button>`).join('');
-  $('cText').value = text || ''; $('cKeep').checked = false; $('cDue').value = ''; capPhoto = null;
+  $('cText').value = text || ''; $('cKeep').checked = false; $('cDue').value = ''; capPhotos = [];
   capUI(); $('capture').showModal(); if (!text) setTimeout(() => $('cText').focus(), 50);
 }
 
@@ -882,7 +904,7 @@ function bind() {
   const openL = e => { const b = e.target.closest('[data-list]'); if (b) openList(b.dataset.list); };
   $('occ').addEventListener('click', openL); $('occAll').addEventListener('click', openL);
   $('lItems').addEventListener('click', e => { const c = e.target.closest('[data-item]'); if (c) return toggleItem(c.dataset.item);
-    const ph = e.target.closest('[data-iphoto]'); if (ph) return showPhoto((items.find(x => x.id === ph.dataset.iphoto) || {}).photo);
+    const ph = e.target.closest('[data-iphoto]'); if (ph) return showPhotos('anlass', ph.dataset.iphoto);
     const ie = e.target.closest('[data-iedit]'); if (ie) return openItemEdit('anlass', ie.dataset.iedit); const x = e.target.closest('[data-del]'); if (x) deleteItem(x.dataset.del); });
   $('lForm').addEventListener('submit', e => { e.preventDefault(); addItem(listAid, $('lText').value, $('lKeep').checked); $('lText').value = ''; $('lKeep').checked = false; });
   $('lClose').addEventListener('click', () => $('listDlg').close());
@@ -901,7 +923,7 @@ function bind() {
     $('shopText').value = ''; renderSugg(); addShopItem(v, shopStore); $('shopText').focus(); });
   $('shopText').addEventListener('input', renderSugg);
   $('shopSugg').addEventListener('click', e => { const b = e.target.closest('[data-again]'); if (!b) return; const i = shop.items.find(x => x.id === b.dataset.again); if (i) { $('shopText').value = ''; addShopItem(i.name, i.store); } });
-  $('shopList').addEventListener('click', e => { const c = e.target.closest('[data-shop]'); if (c) return toggleShop(c.dataset.shop); const x = e.target.closest('[data-sdel]'); if (x) return deleteShop(x.dataset.sdel); const ph = e.target.closest('[data-sphoto]'); if (ph) return showPhoto((shop.items.find(x => x.id === ph.dataset.sphoto) || {}).photo); const m = e.target.closest('[data-smove]'); if (m) openItemEdit('shop', m.dataset.smove); });
+  $('shopList').addEventListener('click', e => { const c = e.target.closest('[data-shop]'); if (c) return toggleShop(c.dataset.shop); const x = e.target.closest('[data-sdel]'); if (x) return deleteShop(x.dataset.sdel); const ph = e.target.closest('[data-sphoto]'); if (ph) return showPhotos('shop', ph.dataset.sphoto); const m = e.target.closest('[data-smove]'); if (m) openItemEdit('shop', m.dataset.smove); });
   $('moveStores').addEventListener('click', e => { const b = e.target.closest('[data-to]'); if (b) moveShop(b.dataset.to); });
   $('moveCancel').addEventListener('click', () => $('moveDlg').close());
   $('fileCam').addEventListener('change', onPhotoFile); $('fileGal').addEventListener('change', onPhotoFile);
@@ -910,11 +932,13 @@ function bind() {
   $('itemForm').addEventListener('submit', saveItemEdit);
   $('iCancel').addEventListener('click', () => $('itemDlg').close());
   $('iStores').addEventListener('click', e => { const b = e.target.closest('[data-store]'); if (!b) return; for (const x of $('iStores').children) x.classList.toggle('on', x === b); });
-  for (const [btn, cam] of [['iCam', true], ['iGal', false]]) $(btn).addEventListener('click', async () => { const bl = await pickPhoto(cam); if (bl) { itemEdit.photo = bl; itemEdit.drop = false; itemPhotoUI(null); } });
-  $('iNoPhoto').addEventListener('click', () => { itemEdit.photo = null; itemEdit.drop = true; itemPhotoUI(null); });
-  $('iImg').addEventListener('click', () => showPhoto({ url: $('iImg').src }));
-  for (const [btn, cam] of [['cCam', true], ['cGal', false]]) $(btn).addEventListener('click', async () => { const bl = await pickPhoto(cam); if (bl) { capPhoto = bl; capPhotoUI(); } });
-  $('cNoPhoto').addEventListener('click', () => { capPhoto = null; capPhotoUI(); });
+  for (const [btn, cam] of [['iCam', true], ['iGal', false]]) $(btn).addEventListener('click', async () => { const ed = itemEdit, bls = await pickPhotos(cam); if (bls && bls.length && itemEdit === ed) { ed.add.push(...bls); itemPhotoUI(); } });
+  $('iThumbs').addEventListener('click', e => {
+    const d = e.target.closest('[data-drop]'); if (d) { itemEdit.drop.add(Number(d.dataset.drop)); return itemPhotoUI(); }
+    const u = e.target.closest('[data-unadd]'); if (u) { itemEdit.add.splice(Number(u.dataset.unadd), 1); return itemPhotoUI(); }
+    const g = e.target.closest('[data-big]'); if (g) { $('pList').innerHTML = `<img src="${esc(g.dataset.big)}" alt="Foto">`; $('photoDlg').showModal(); } });
+  for (const [btn, cam] of [['cCam', true], ['cGal', false]]) $(btn).addEventListener('click', async () => { const bls = await pickPhotos(cam); if (bls && bls.length) { capPhotos.push(...bls); capPhotoUI(); } });
+  $('cThumbs').addEventListener('click', e => { const d = e.target.closest('[data-cdrop]'); if (d) { capPhotos.splice(Number(d.dataset.cdrop), 1); capPhotoUI(); } });
   $('pClose').addEventListener('click', () => $('photoDlg').close());
   $('later').addEventListener('click', e => { const b = e.target.closest('[data-routine]'); if (b) openRoutine(b.dataset.routine); });
   $('routineForm').addEventListener('submit', saveRoutine);
