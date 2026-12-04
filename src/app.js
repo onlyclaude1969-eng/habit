@@ -303,24 +303,29 @@ function render() {
   }
   $('days').innerHTML = s;
 
-  const todays = sorted().filter(h => dueOn(h, sel)), done = todays.filter(h => isDone(h, sel)).length;
-  const p = todays.length ? Math.round(done / todays.length * 100) : 0;
+  const todays = sorted().filter(h => dueOn(h, sel)), rDue = routinesOn(sel);
+  const done = todays.filter(h => isDone(h, sel)).length + rDue.filter(r => r.lastDate === sel).length, total = todays.length + rDue.length;
+  const p = total ? Math.round(done / total * 100) : 0;
   $('arc').setAttribute('stroke-dasharray', p + ' 100');
-  $('pct').textContent = todays.length ? done + '/' + todays.length : '–';
+  $('pct').textContent = total ? done + '/' + total : '–';
   const pending = Object.keys(queue).length;
-  $('sub').textContent = (todays.length ? (done === todays.length ? 'Alles erledigt' : (todays.length - done) + ' offen') : 'Nichts fällig')
+  $('sub').textContent = (total ? (done === total ? 'Alles erledigt' : (total - done) + ' offen') : 'Nichts fällig')
     + (pending ? ' · ' + pending + ' noch nicht gespeichert' : '');
   const occ = anlaesse().filter(a => a.days.includes(wd(sel)));
   $('occ').innerHTML = occ.map(a => { const n = openItems(a.id, sel).length;
     return `<button class="occ${n ? '' : ' clear'}" data-list="${a.id}"><span class="oi">${esc(a.icon || '📌')}</span><span><b>${esc(a.name)}</b><small>${esc(a.time || '')}${n ? ' · ' + n + ' nicht vergessen' : ' · nichts offen'}</small></span><span class="arr">›</span></button>`; }).join('');
-  $('list').innerHTML = todays.length ? todays.map(h => {
+  $('list').innerHTML = todays.map(h => {
     const ok = isDone(h, sel), e = entryOf(h, sel), part = isPartial(h, sel), pt = progressText(h, e);
     const kindTxt = kindOf(h) === 'num' ? ' · ' + (h.goal ? 'Ziel ' + fmtNum(h.goal) + ' ' : '') + esc(h.unit || '') : kindOf(h) === 'list' ? ' · ' + (h.steps || []).length + ' Schritte' : '';
     const extra = h.interval ? 'alle ' + h.interval + ' Tage' : (h.days.length === 7 ? 'täglich' : h.days.join(' · '));
     return `<li class="${ok ? 'ok' : ''}"><button class="t" data-edit="${h.id}">${esc(h.time || '–')}</button>
       <button class="info" data-edit="${h.id}"><span class="n">${esc(h.icon)} ${esc(h.name)}</span><span class="m"><span class="k ${h.art === 'Aufgabe' ? 'a' : 'h'}">${esc(h.art)}</span> · ${esc(extra)}${kindTxt}${h.hint && h.hint !== 'Laut' ? ' · ' + (h.hint === 'Aus' ? '🔕' : h.hint === 'Leise' ? '🔈' : '🔉') : ''}${e && e.note ? ' · 📝' : ''}</span></button>
       <button class="chk${part ? ' part' : ''}" data-id="${h.id}" aria-label="${esc(h.name)} ${ok ? 'erledigt, ändern' : 'eintragen'}">${part || (pt && !ok) ? `<b class="pv">${esc(pt)}</b>` : `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12.5l4.5 4.5L19 7.5"/></svg>`}</button></li>`;
-  }).join('') : '<li class="empty">Für diesen Tag ist nichts geplant.</li>';
+  }).join('') + rDue.map(r => { const ok = r.lastDate === sel, nx = routineNext(r);
+    return `<li class="${ok ? 'ok' : ''}"><button class="t" data-routine="${r.id}">${ROUTINE_TIME}</button>
+      <button class="info" data-routine="${r.id}"><span class="n">🔁 ${esc(r.name)}</span><span class="m"><span class="k a">Routine</span> · ${ok ? 'erledigt' : !nx ? 'noch nie gemacht' : nx < sel ? 'überfällig seit ' + fmtDate(nx) : 'heute fällig'}${r.everyKm && r.lastKm != null && !ok ? ' · oder bei ' + fmtKm(r.lastKm + r.everyKm) + ' km' : ''}</span></button>
+      <button class="chk" data-routine="${r.id}" aria-label="${esc(r.name)} eintragen"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12.5l4.5 4.5L19 7.5"/></svg></button></li>`; }).join('')
+    || '<li class="empty">Für diesen Tag ist nichts geplant.</li>';
 
   const week = []; for (let i = 6; i >= 0; i--) week.push(addDays(today, -i));
   const rows = sorted().filter(h => !h.interval);
@@ -403,6 +408,7 @@ async function setupNotifications() {
     await LocalNotifications.registerActionTypes({ types: [{ id: 'HABIT', actions: [{ id: 'done', title: 'Erledigt ✓' }, { id: 'snooze', title: 'In 15 Min.' }] }, { id: 'ANLASS', actions: [{ id: 'snooze', title: 'In 15 Min.' }] }] });
     await LocalNotifications.addListener('localNotificationActionPerformed', async ev => {
       const x = (ev.notification && ev.notification.extra) || {};
+      if (x.routines) { sel = todayIso(); if (view !== 'today') setView('today'); render(); return; }
       if (!x.hid) return;
       if (ev.actionId === 'done') { await setDone(x.hid, x.date, true); toast('Abgehakt: ' + (ev.notification.title || '')); }
       else if (ev.actionId === 'snooze') {
@@ -442,6 +448,14 @@ async function reschedule() {
         list.push({ id: notifId(h.id, d), title: (h.icon ? h.icon + ' ' : '') + h.name, body: h.art === 'Aufgabe' ? 'Aufgabe fällig' : 'Zeit für deine Gewohnheit',
           channelId: (CHANNELS[h.hint] || CHANNELS.Laut).id, actionTypeId: kindOf(h) === 'bool' ? 'HABIT' : 'ANLASS', extra: { hid: h.id, date: d, entry: kindOf(h) !== 'bool' }, smallIcon: 'ic_stat_habit', schedule: { at, allowWhileIdle: true } });
       }
+    }
+    for (let i = 0; i < 14; i++) {   // routines: one quiet note on the day they fall due
+      const d = addDays(todayIso(), i), due = routines.filter(r => routineNext(r) === d);
+      if (!due.length) continue;
+      const [hh, mm] = ROUTINE_TIME.split(':').map(Number), at = new Date(d + 'T12:00:00'); at.setHours(hh, mm, 0, 0);
+      if (at.getTime() <= now) continue;
+      list.push({ id: notifId('__routines', d), title: '🔁 ' + (due.length === 1 ? due[0].name : due.length + ' Routinen fällig'), body: due.length === 1 ? 'Heute fällig' : due.map(r => '• ' + r.name).join('\n'),
+        channelId: CHANNELS.Leise.id, extra: { routines: true, date: d }, smallIcon: 'ic_stat_habit', schedule: { at, allowWhileIdle: true } });
     }
     for (let i = 0; i < 14; i++) {
       const d = addDays(todayIso(), i);
@@ -526,6 +540,14 @@ async function syncItems() {
 // ---------- routines from "Alle Aufgaben" ----------
 const fmtKm = n => Math.round(n).toLocaleString('de-DE');
 const routineNext = r => r.lastDate && r.every ? addDays(r.lastDate, r.every) : '';
+const ROUTINE_TIME = '09:00';
+// due routines: today shows everything due or overdue (and what was done today), future days only what falls due that day
+function routinesOn(d) {
+  const t = todayIso();
+  return routines.filter(r => { const nx = routineNext(r);
+    if (d === t) return r.lastDate === t || !nx || nx <= t;
+    return d > t && nx === d; });
+}
 async function syncRoutines() {
   if (notion.local) return;
   if (!routineChecked) { routineSpec = await notion.routineSetup().catch(e => { if (e.code === 'offline') throw e; return null; }); routineChecked = true; }
@@ -734,6 +756,7 @@ async function finishSetup(token, ids) {
 function bind() {
   $('days').addEventListener('click', e => { const b = e.target.closest('.day'); if (b) { sel = b.dataset.d; render(); } });
   $('list').addEventListener('click', e => {
+    const rb = e.target.closest('[data-routine]'); if (rb) { longPressed = false; return openRoutine(rb.dataset.routine); }
     const c = e.target.closest('.chk'); if (c) {
       if (longPressed) { longPressed = false; return; }
       const h = habits.find(x => x.id === c.dataset.id);
@@ -743,7 +766,7 @@ function bind() {
   });
   $('addBtn').addEventListener('click', () => { if (notion) openCapture(); });
   let lpTimer = null;
-  $('list').addEventListener('pointerdown', e => { const c = e.target.closest('.chk'); if (!c) return; clearTimeout(lpTimer); lpTimer = setTimeout(() => { longPressed = true; openEntry(c.dataset.id, sel); }, 550); });
+  $('list').addEventListener('pointerdown', e => { const c = e.target.closest('.chk'); if (!c || c.dataset.routine) return; clearTimeout(lpTimer); lpTimer = setTimeout(() => { longPressed = true; openEntry(c.dataset.id, sel); }, 550); });
   for (const ev of ['pointerup', 'pointerleave', 'pointercancel']) $('list').addEventListener(ev, () => clearTimeout(lpTimer));
   $('list').addEventListener('contextmenu', e => { if (e.target.closest('.chk')) e.preventDefault(); });
   $('eMinus').addEventListener('click', () => stepVal(-1)); $('ePlus').addEventListener('click', () => stepVal(1));
