@@ -266,6 +266,47 @@ export function makeClient(token) {
       ? { [spec.status.name]: { status: { name: done ? spec.status.done : spec.status.open } } } : { [spec.check]: { checkbox: !!done } } }),
     setTaskAnlass: (id, anlass) => req('PATCH', `/pages/${id}`, { properties: { Anlass: { select: { name: anlass } } } }),
 
+    // ---- routines in "Alle Aufgaben" (checkbox Routine) with a Logbuch database ----
+    async routineSetup() {
+      const dbId = await this.findDbByTitles(TASK_DB_TITLES); if (!dbId) return null;
+      const P = (await req('GET', `/databases/${dbId}`)).properties || {}, names = Object.keys(P);
+      if (!P.Routine || P.Routine.type !== 'checkbox') return null;
+      const days = names.find(n => /^Alle\s*(…|\.\.\.)\s*Tage$/.test(n) && P[n].type === 'number');
+      const km = names.find(n => /^Alle\s*(…|\.\.\.)\s*km$/.test(n) && P[n].type === 'number') || null;
+      const logRel = names.find(n => P[n].type === 'relation' && /logbuch/i.test(n));
+      if (!days || !logRel) return null;
+      const logDb = P[logRel].relation.database_id.replace(/-/g, '');
+      const L = (await req('GET', `/databases/${logDb}`)).properties || {}, ln = Object.keys(L);
+      const spec = { db: dbId, title: names.find(n => P[n].type === 'title'), days, km, logDb,
+        lTitle: ln.find(n => L[n].type === 'title'), lDate: ln.find(n => L[n].type === 'date'),
+        lKm: ln.find(n => L[n].type === 'number' && /km/i.test(n)) || null,
+        lRel: ln.find(n => L[n].type === 'relation' && L[n].relation.database_id.replace(/-/g, '') === dbId.replace(/-/g, '')) };
+      return spec.lTitle && spec.lDate && spec.lRel ? spec : null;
+    },
+    async routines(spec) {
+      const [tasks, logs] = await Promise.all([
+        queryAll(spec.db, { filter: { property: 'Routine', checkbox: { equals: true } } }),
+        queryAll(spec.logDb)]);
+      const last = {};
+      for (const p of logs) {
+        if (p.archived || p.in_trash) continue;
+        const Q = p.properties || {}, d = ((Q[spec.lDate] || {}).date || {}).start || '', k = spec.lKm ? (Q[spec.lKm] || {}).number : null;
+        for (const r of ((Q[spec.lRel] || {}).relation || [])) {
+          const id = r.id.replace(/-/g, ''), x = last[id] || (last[id] = { date: '', km: null });
+          if (d && d.slice(0, 10) > x.date) x.date = d.slice(0, 10);
+          if (k != null && (x.km == null || k > x.km)) x.km = k;
+        }
+      }
+      return tasks.filter(p => !p.archived && !p.in_trash).map(p => {
+        const Q = p.properties || {}, id = p.id.replace(/-/g, ''), l = last[id] || { date: '', km: null };
+        const every = (Q[spec.days] || {}).number || 0, everyKm = spec.km ? (Q[spec.km] || {}).number || 0 : 0;
+        return { id, name: txt(Q[spec.title] && Q[spec.title].title), every, everyKm, lastDate: l.date, lastKm: l.km };
+      }).filter(r => r.every || r.everyKm);
+    },
+    logRoutine: (spec, r, date, km) => req('POST', '/pages', { parent: { database_id: spec.logDb }, properties: {
+      [spec.lTitle]: { title: rt(r.name) }, [spec.lDate]: { date: { start: date } }, [spec.lRel]: { relation: [{ id: r.id }] },
+      ...(spec.lKm && km ? { [spec.lKm]: { number: km } } : {}) } }),
+
     // ---- generic helpers ----
     async findDbByTitles(titles) {
       for (const t of titles) {

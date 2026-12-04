@@ -28,6 +28,7 @@ let shop = { items: [], stores: [] }, shopStore = '__all', shopHidden = new Set(
 let migrateLocal = false, longPressed = false, entryHid = '', entryDate = '';
 let habits = [], log = {}, queue = {}, slots = {}, history = {}, histAt = 0, view = 'today', items = [];
 let taskSpec = null, taskChecked = false, keepDone = {};
+let routines = [], routineSpec = null, routineChecked = false, routineOpen = null;
 let sel = todayIso(), notion = null, syncing = false, lastSync = 0, schemaOk = false;
 const CHANNELS = { Laut: { id: 'h_laut', name: 'Laut (Ton + Pop-up)', importance: 5 }, Normal: { id: 'h_normal', name: 'Normal (Ton)', importance: 3 }, Leise: { id: 'h_still', name: 'Leise (ohne Ton, auch auf dem Sperrbildschirm)', importance: 3, sound: 'silence.wav' } };
 
@@ -325,8 +326,14 @@ function render() {
   const rows = sorted().filter(h => !h.interval);
   $('grid').innerHTML = rows.length ? rows.map(h => `<div class="row"><div class="nm">${esc(h.name)}</div>${week.map(d => `<div class="dot ${!dueOn(h, d) ? 'x' : isDone(h, d) ? 'y' : isPartial(h, d) ? 'p' : ''}"></div>`).join('')}<div class="st">${streak(h)}</div></div>`).join('') : '<div class="empty">Noch keine Gewohnheiten.</div>';
   const intv = sorted().filter(h => h.interval);
-  $('later').innerHTML = intv.map(h => `<div class="row2"><span>${esc(h.icon)} ${esc(h.name)}</span><span>${h.next ? 'fällig ' + fmtDate(h.next) : 'kein Datum'}</span></div>`).join('');
-  $('laterBox').hidden = !intv.length;
+  const rts = routines.map(r => ({ r, next: routineNext(r) })).sort((a, b) => (a.next || '0').localeCompare(b.next || '0'));
+  $('later').innerHTML = rts.map(({ r, next }) => {
+    const late = !next || next <= today;
+    const when = !next ? 'noch nie gemacht' : next < today ? 'überfällig seit ' + fmtDate(next) : next === today ? 'heute fällig' : 'fällig ' + fmtDate(next);
+    const kmTxt = r.everyKm ? (r.lastKm != null ? ' · oder bei ' + fmtKm(r.lastKm + r.everyKm) + ' km' : ' · alle ' + fmtKm(r.everyKm) + ' km') : '';
+    return `<button class="row2 rt${late ? ' late' : ''}" data-routine="${r.id}"><span>${esc(r.name)}</span><span>${when}${kmTxt}</span></button>`;
+  }).join('') + intv.map(h => `<div class="row2"><span>${esc(h.icon)} ${esc(h.name)}</span><span>${h.next ? 'fällig ' + fmtDate(h.next) : 'kein Datum'}</span></div>`).join('');
+  $('laterBox').hidden = !intv.length && !rts.length;
 }
 
 // ---------- sync ----------
@@ -351,6 +358,7 @@ async function sync(quiet) {
     const [hs, lg] = await Promise.all([notion.habits(cfg.habitDb), notion.log(cfg.logDb, addDays(todayIso(), -120))]);
     habits = hs;
     try { await syncItems(); } catch (e) { if (e.code === 'offline') throw e; console.warn('Anlass-Liste', e); }
+    try { await syncRoutines(); } catch (e) { if (e.code === 'offline') throw e; console.warn('Routinen', e); }
     for (const k of Object.keys(queue)) { lg[k] = { ...asEntry(queue[k]), id: (lg[k] && lg[k].id) || (log[k] && log[k].id) || '' }; }
     log = lg; lastSync = Date.now();
     await persist(); render(); await reschedule();
@@ -514,6 +522,38 @@ async function syncItems() {
   }
   const d = todayIso();
   items = (await notion.taskItems(taskSpec)).map(i => ({ ...i, aid: anlassId(i.anlass), doneAt: i.keep ? (keepDone[i.id] === d ? d : '') : i.doneAt })).filter(i => i.aid);
+}
+// ---------- routines from "Alle Aufgaben" ----------
+const fmtKm = n => Math.round(n).toLocaleString('de-DE');
+const routineNext = r => r.lastDate && r.every ? addDays(r.lastDate, r.every) : '';
+async function syncRoutines() {
+  if (notion.local) return;
+  if (!routineChecked) { routineSpec = await notion.routineSetup().catch(e => { if (e.code === 'offline') throw e; return null; }); routineChecked = true; }
+  if (!routineSpec) return;
+  routines = await notion.routines(routineSpec); await save('routines', routines);
+}
+function openRoutine(id) {
+  const r = routines.find(x => x.id === id); if (!r) return; routineOpen = r;
+  $('rTitle').textContent = r.name;
+  const parts = [r.every ? 'alle ' + r.every + ' Tage' : '', r.everyKm ? 'alle ' + fmtKm(r.everyKm) + ' km' : ''].filter(Boolean).join(' oder ');
+  const lastTxt = r.lastDate ? 'Zuletzt: ' + fmtDate(r.lastDate) + (r.lastKm != null ? ' bei ' + fmtKm(r.lastKm) + ' km' : '') : 'Noch nie eingetragen';
+  const next = routineNext(r);
+  $('rInfo').textContent = parts + ' · ' + lastTxt + (next ? ' · Nächstes Mal: ' + fmtDate(next) : '') + (r.everyKm && r.lastKm != null ? ' oder bei ' + fmtKm(r.lastKm + r.everyKm) + ' km' : '');
+  $('rDate').value = todayIso(); $('rKm').value = ''; $('rKmBox').hidden = !r.everyKm;
+  $('routineDlg').showModal();
+}
+async function saveRoutine(e) {
+  e.preventDefault(); const r = routineOpen; if (!r) return;
+  const date = $('rDate').value || todayIso(), km = r.everyKm ? Number(String($('rKm').value).replace(/[.\s]/g, '').replace(',', '.')) || 0 : 0;
+  if (r.everyKm && !km) { toast('Bitte den km-Stand eintragen', true); return; }
+  $('rSave').disabled = true;
+  try {
+    await notion.logRoutine(routineSpec, r, date, km);
+    if (date > (r.lastDate || '')) r.lastDate = date; if (km && (r.lastKm == null || km > r.lastKm)) r.lastKm = km;
+    await save('routines', routines); $('routineDlg').close(); render();
+    toast('Eingetragen · nächstes Mal ' + fmtDate(routineNext(r)) + (r.everyKm ? ' oder bei ' + fmtKm(r.lastKm + r.everyKm) + ' km' : ''));
+  } catch (err) { toast('Konnte nicht speichern: ' + err.message, true); }
+  $('rSave').disabled = false;
 }
 async function addItem(aid, text, keep) {
   if (!text.trim() || !notion) return;
@@ -735,6 +775,9 @@ function bind() {
   $('shopList').addEventListener('click', e => { const c = e.target.closest('[data-shop]'); if (c) return toggleShop(c.dataset.shop); const x = e.target.closest('[data-sdel]'); if (x) return deleteShop(x.dataset.sdel); const m = e.target.closest('[data-smove]'); if (m) openMove(m.dataset.smove); });
   $('moveStores').addEventListener('click', e => { const b = e.target.closest('[data-to]'); if (b) moveShop(b.dataset.to); });
   $('moveCancel').addEventListener('click', () => $('moveDlg').close());
+  $('later').addEventListener('click', e => { const b = e.target.closest('[data-routine]'); if (b) openRoutine(b.dataset.routine); });
+  $('routineForm').addEventListener('submit', saveRoutine);
+  $('rCancel').addEventListener('click', () => $('routineDlg').close());
   $('freq').addEventListener('click', e => { const b = e.target.closest('[data-again]'); if (!b) return; const i = shop.items.find(x => x.id === b.dataset.again); if (i) addShopItem(i.name, i.store); });
   $('shopDone').addEventListener('click', () => { for (const i of shop.items) if (i.bought) shopHidden.add(i.id); render(); toast('Eingekauft – erledigt'); });
   $('shopKeyBtn').addEventListener('click', async () => {
@@ -790,14 +833,14 @@ function bind() {
   if (native) {
     App.addListener('appStateChange', ({ isActive }) => { if (isActive && notion) { if (sel < addDays(todayIso(), -6)) sel = todayIso(); sync(true); syncShop(true); } });
     ShareIn.addListener('shared', ({ text }) => { if (!text) return; if (!notion) { toast('Erst einrichten, dann teilen', true); return; } for (const d of ['editor', 'settings', 'detail', 'listDlg', 'entryDlg']) if ($(d).open) $(d).close(); if ($('capture').open) $('capture').close(); openCapture('idea', text); });
-    App.addListener('backButton', () => { for (const d of ['editor', 'settings', 'detail', 'listDlg', 'capture', 'entryDlg', 'storeDlg', 'moveDlg']) if ($(d).open) { $(d).close(); return; } App.exitApp(); });
+    App.addListener('backButton', () => { for (const d of ['editor', 'settings', 'detail', 'listDlg', 'capture', 'entryDlg', 'storeDlg', 'moveDlg', 'routineDlg']) if ($(d).open) { $(d).close(); return; } App.exitApp(); });
   }
 }
 
 (async function start() {
   bind();
   cfg = await load('cfg', cfg);
-  habits = await load('habits', []); log = await load('log', {}); queue = await load('queue', {}); slots = await load('slots', {}); items = await load('items', []); keepDone = await load('keepDone', {}); shop = await load('shop', shop);
+  habits = await load('habits', []); log = await load('log', {}); queue = await load('queue', {}); slots = await load('slots', {}); items = await load('items', []); keepDone = await load('keepDone', {}); routines = await load('routines', []); shop = await load('shop', shop);
   { const hs = await load('history', {}); history = hs.history || {}; histAt = hs.histAt || 0; }
   if (cfg.mode === 'local') notion = makeLocalStore(); else if (cfg.token) notion = makeClient(cfg.token);
   await setupNotifications();
