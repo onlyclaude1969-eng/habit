@@ -83,7 +83,7 @@ input,select{width:100%;font:inherit;font-size:16px;padding:11px 12px;border-rad
 .occ.clear{border-left-color:var(--done)}
 .occ .oi{font-size:26px;text-align:center}.occ b{display:block;font-size:17px}.occ small{display:block;color:var(--mute);font-size:14px}.occ .arr{font-size:24px;color:var(--mute)}
 .items{background:var(--bg);margin:10px 0}
-.items li.it{grid-template-columns:44px minmax(0,1fr) 40px;padding:6px 10px}
+.items li.it{grid-template-columns:44px minmax(0,1fr) auto auto;padding:6px 10px}
 .items li.it small{color:var(--mute);font-size:12px;white-space:nowrap}
 .items li.it.ok span{color:var(--mute);text-decoration:line-through}
 .chk.sm{width:40px;height:40px}
@@ -113,6 +113,13 @@ textarea{width:100%;font:inherit;font-size:14px;padding:10px;border-radius:12px;
 #shopList{background:var(--card)}
 .nm{border:0;background:none;text-align:left;font:inherit;color:inherit;padding:10px 0;min-height:44px;cursor:pointer}
 .row2.rt{width:100%;border:0;background:none;font:inherit;color:inherit;text-align:left;cursor:pointer;min-height:44px;align-items:center}.row2.rt span:last-child{white-space:normal;text-align:right;max-width:55%}.row2.rt.late span:last-child{color:var(--warn,#e0a050)}
+.items li.it .nm small.nt,.nm small.nt{display:block;color:var(--mute);font-size:13px;font-weight:400;white-space:pre-wrap}
+.ph{border:0;background:none;font-size:20px;min-width:44px;min-height:44px;cursor:pointer}
+.photobox .btn.del{margin-right:0;padding-left:12px}
+.photobox{display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin:6px 0 4px}
+.thumb{width:72px;height:72px;object-fit:cover;border-radius:10px;cursor:pointer}
+.btn.sm{padding:8px 12px;min-height:44px;font-size:14px}
+.photodlg img{max-width:100%;max-height:70vh;display:block;margin:0 auto;border-radius:12px}
 .suggs{display:flex;flex-direction:column;gap:6px;margin:-4px 0 10px}
 .sugg{display:block;width:100%;text-align:left;border:0;background:var(--card);border-radius:12px;padding:10px 12px;font-size:15px;min-height:44px;cursor:pointer}
 .sugg small{display:block;color:var(--mute);font-size:13px}.sugg.have{border-left:4px solid var(--done);cursor:default}
@@ -280,11 +287,32 @@ button:focus-visible,input:focus-visible,select:focus-visible{outline:3px solid 
     <div id="cShop" hidden><label>Wo?</label><div class="chips" id="cStores"></div></div>
     <label for="cText">Was?</label>
     <textarea id="cText" rows="3" autocomplete="off"></textarea>
+    <p class="sub" id="cHint" hidden>Erste Zeile = Name, weitere Zeilen = Notiz</p>
+    <div id="cPhotoBox" class="photobox"><img id="cImg" class="thumb" hidden alt="Foto"><button type="button" class="btn sm" id="cCam">📷 Foto</button><button type="button" class="btn sm" id="cGal">🖼 Galerie</button><button type="button" class="btn sm del" id="cNoPhoto" hidden>Foto weg</button></div>
     <div id="cDueBox" hidden><label for="cDue">Frist (optional)</label><input id="cDue" type="date"></div>
     <label class="keep" id="cKeepBox"><input type="checkbox" id="cKeep"> jedes Mal (z. B. Bibel mitnehmen)</label>
     <div class="btns"><button class="btn del" id="cNew" type="button">Neue Gewohnheit / Anlass</button><button class="btn" id="cCancel" type="button">Abbrechen</button><button class="btn pri" id="cSave" type="submit">Speichern</button></div>
   </form>
 </dialog>
+
+<dialog id="itemDlg">
+  <form id="itemForm">
+    <label for="iName">Was?</label>
+    <input id="iName" autocomplete="off">
+    <div id="iStoreBox"><label>Laden</label><div class="chips" id="iStores"></div></div>
+    <label for="iNote">Notiz</label>
+    <textarea id="iNote" rows="2" placeholder="z. B. die blaue Packung, 2 Stück"></textarea>
+    <div id="iPhotoBox"><label>Foto</label><div class="photobox"><img id="iImg" class="thumb" hidden alt="Foto"><button type="button" class="btn sm" id="iCam">📷 Foto</button><button type="button" class="btn sm" id="iGal">🖼 Galerie</button><button type="button" class="btn sm del" id="iNoPhoto" hidden>Foto weg</button></div></div>
+    <div class="btns"><button class="btn" id="iCancel" type="button">Abbrechen</button><button class="btn pri" type="submit">Speichern</button></div>
+  </form>
+</dialog>
+
+<dialog id="photoDlg" class="photodlg">
+  <img id="pImg" alt="Foto">
+  <div class="btns"><button class="btn" id="pClose" type="button">Schließen</button></div>
+</dialog>
+<input type="file" id="fileCam" accept="image/*" capture="environment" hidden>
+<input type="file" id="fileGal" accept="image/*" hidden>
 
 <dialog id="routineDlg">
   <form id="routineForm">

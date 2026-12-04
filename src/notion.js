@@ -25,6 +25,11 @@ export class NotionError extends Error {
   constructor(status, code, message) { super(message); this.status = status; this.code = code; }
 }
 
+function photoOf(prop) {
+  const f = prop && prop.files && prop.files[0]; if (!f) return null;
+  const url = (f.file && f.file.url) || (f.external && f.external.url) || ''; return url ? { url, name: f.name || '' } : null;
+}
+
 export function makeClient(token) {
   async function req(method, path, body) {
     let res;
@@ -236,7 +241,9 @@ export function makeClient(token) {
       const title = names.find(n => P[n].type === 'title'); if (!title) return null;
       if (!P.Anlass) { db = await req('PATCH', `/databases/${dbId}`, { properties: { Anlass: { select: {} } } }); }
       else if (P.Anlass.type !== 'select') return null;
-      const spec = { db: dbId, title, status: null, check: null, keep: null };
+      const spec = { db: dbId, title, status: null, check: null, keep: null, note: P.Notiz && P.Notiz.type === 'rich_text' ? 'Notiz' : null, photo: null };
+      try { if (!P.Foto) await req('PATCH', `/databases/${dbId}`, { properties: { Foto: { files: {} } } }); spec.photo = 'Foto'; } catch (e) { if (e.code === 'offline') throw e; }
+      if (P.Foto && P.Foto.type !== 'files') spec.photo = null;
       const st = names.find(n => P[n].type === 'status');
       if (st) {
         const s = P[st].status, byId = Object.fromEntries((s.options || []).map(o => [o.id, o.name]));
@@ -257,11 +264,14 @@ export function makeClient(token) {
         const Q = p.properties || {};
         const done = spec.status ? ((Q[spec.status.name] || {}).status || {}).name === spec.status.done : !!(Q[spec.check] || {}).checkbox;
         return { id: p.id.replace(/-/g, ''), anlass: ((Q.Anlass || {}).select || {}).name || '', text: txt(Q[spec.title] && Q[spec.title].title),
-          done, doneAt: done ? (p.last_edited_time || '').slice(0, 10) : '', keep: !!(spec.keep && (Q[spec.keep] || {}).checkbox) };
+          done, doneAt: done ? (p.last_edited_time || '').slice(0, 10) : '', keep: !!(spec.keep && (Q[spec.keep] || {}).checkbox),
+          note: spec.note ? txt((Q[spec.note] || {}).rich_text) : '', photo: spec.photo ? photoOf(Q[spec.photo]) : null };
       });
     },
-    createTaskItem: (spec, anlass, text, keep) => req('POST', '/pages', { parent: { database_id: spec.db }, properties: {
-      [spec.title]: { title: rt(text) }, Anlass: { select: { name: anlass } }, ...(keep && spec.keep ? { [spec.keep]: { checkbox: true } } : {}) } }).then(p => p.id.replace(/-/g, '')),
+    createTaskItem: (spec, anlass, text, keep, note) => req('POST', '/pages', { parent: { database_id: spec.db }, properties: {
+      [spec.title]: { title: rt(text) }, Anlass: { select: { name: anlass } }, ...(keep && spec.keep ? { [spec.keep]: { checkbox: true } } : {}),
+      ...(note && spec.note ? { [spec.note]: { rich_text: rt(note) } } : {}) } }).then(p => p.id.replace(/-/g, '')),
+    editTaskItem: (spec, id, it) => req('PATCH', `/pages/${id}`, { properties: { [spec.title]: { title: rt(it.text) }, ...(spec.note ? { [spec.note]: { rich_text: rt(it.note || '') } } : {}) } }),
     setTaskItem: (spec, id, done) => req('PATCH', `/pages/${id}`, { properties: spec.status
       ? { [spec.status.name]: { status: { name: done ? spec.status.done : spec.status.open } } } : { [spec.check]: { checkbox: !!done } } }),
     setTaskAnlass: (id, anlass) => req('PATCH', `/pages/${id}`, { properties: { Anlass: { select: { name: anlass } } } }),
@@ -350,15 +360,35 @@ export function makeClient(token) {
         const P = p.properties || {};
         return { id: p.id.replace(/-/g, ''), name: txt(P.Artikel && P.Artikel.title), store: (P.Laden && P.Laden.select && P.Laden.select.name) || '',
           bought: !!(P.Gekauft && P.Gekauft.checkbox), boughtAt: (P['Gekauft am'] && P['Gekauft am'].date && P['Gekauft am'].date.start || '').slice(0, 10),
-          count: (P.Anzahl && P.Anzahl.number) || 0 };
+          count: (P.Anzahl && P.Anzahl.number) || 0, note: txt(P.Notiz && P.Notiz.rich_text), photo: photoOf(P.Foto) };
       }).filter(i => i.name);
       return { items, stores: opts };
     },
-    addShop: (dbId, name, store) => req('POST', '/pages', { parent: { database_id: dbId }, properties: {
-      Artikel: { title: rt(name) }, Laden: { select: { name: store } }, Gekauft: { checkbox: false }, Anzahl: { number: 0 } } }).then(p => p.id.replace(/-/g, '')),
+    addShop: (dbId, name, store, note) => req('POST', '/pages', { parent: { database_id: dbId }, properties: {
+      Artikel: { title: rt(name) }, Laden: { select: { name: store } }, Gekauft: { checkbox: false }, Anzahl: { number: 0 }, ...(note ? { Notiz: { rich_text: rt(note) } } : {}) } }).then(p => p.id.replace(/-/g, '')),
     setShop: (id, it) => req('PATCH', `/pages/${id}`, { properties: { Gekauft: { checkbox: !!it.bought },
       'Gekauft am': { date: it.boughtAt ? { start: it.boughtAt } : null }, Anzahl: { number: it.count || 0 }, ...(it.store ? { Laden: { select: { name: it.store } } } : {}) } }),
     removeShop: (id) => req('PATCH', `/pages/${id}`, { archived: true }),
+    editShop: (id, it) => req('PATCH', `/pages/${id}`, { properties: { Artikel: { title: rt(it.name) }, Notiz: { rich_text: rt(it.note || '') }, ...(it.store ? { Laden: { select: { name: it.store } } } : {}) } }),
+
+    // ---- notes & photos ----
+    async ensureProps(dbId, want) {
+      const P = (await req('GET', `/databases/${dbId}`)).properties || {};
+      const missing = Object.fromEntries(Object.entries(want).filter(([k]) => !P[k]));
+      if (Object.keys(missing).length) await req('PATCH', `/databases/${dbId}`, { properties: missing });
+      return true;
+    },
+    async uploadPhoto(blob, name) {
+      const fu = await req('POST', '/file_uploads', { mode: 'single_part', filename: name, content_type: 'image/jpeg' });
+      const fd = new FormData(); fd.append('file', new File([blob], name, { type: 'image/jpeg' }));
+      let res;
+      try { res = await fetch(API + `/file_uploads/${fu.id}/send`, { method: 'POST', headers: { Authorization: 'Bearer ' + token, 'Notion-Version': VERSION }, body: fd }); }
+      catch (e) { throw new NotionError(0, 'offline', 'Keine Internetverbindung'); }
+      if (!res.ok) { let d = null; try { d = await res.json(); } catch (e) { } throw new NotionError(res.status, d && d.code, (d && d.message) || 'Foto-Upload fehlgeschlagen'); }
+      return fu.id;
+    },
+    setPhoto: (pageId, prop, uploadId, name) => req('PATCH', `/pages/${pageId}`, { properties: { [prop]: { files: uploadId ? [{ type: 'file_upload', file_upload: { id: uploadId }, name }] : [] } } }).then(p => photoOf(p.properties && p.properties[prop])),
+    addPhotoBlock: (pageId, uploadId) => req('PATCH', `/blocks/${pageId}/children`, { children: [{ object: 'block', type: 'image', image: { type: 'file_upload', file_upload: { id: uploadId } } }] }),
 
     // ---- quick capture: idea / task ----
     async findInbox(habitDbId) {
@@ -388,7 +418,7 @@ export function makeClient(token) {
       const rest = String(text).trim();
       const children = rest !== title ? [{ object: 'block', type: 'paragraph', paragraph: { rich_text: [{ type: 'text', text: { content: rest.slice(0, 1900), link: url && rest === url ? { url } : null } }] } }] : [];
       if (url && rest !== url) children.push({ object: 'block', type: 'bookmark', bookmark: { url } });
-      return req('POST', '/pages', { parent: { database_id: dbId }, properties: p, children });
+      return req('POST', '/pages', { parent: { database_id: dbId }, properties: p, children }).then(pg => ({ id: pg.id.replace(/-/g, ''), photoProp: props.Foto && props.Foto.type === 'files' ? 'Foto' : null }));
     },
 
     async habits(dbId) { return (await queryAll(dbId)).filter(p => !p.archived && !p.in_trash).map(parseHabit); },
