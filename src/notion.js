@@ -280,6 +280,7 @@ export function makeClient(token) {
       const spec = { db: dbId, title: names.find(n => P[n].type === 'title'), days, km, logDb,
         lTitle: ln.find(n => L[n].type === 'title'), lDate: ln.find(n => L[n].type === 'date'),
         lKm: ln.find(n => L[n].type === 'number' && /km/i.test(n)) || null,
+        lDevice: ln.find(n => L[n].type === 'select' && /ger(ä|a)t|auto|device/i.test(n)) || null,
         lRel: ln.find(n => L[n].type === 'relation' && L[n].relation.database_id.replace(/-/g, '') === dbId.replace(/-/g, '')) };
       return spec.lTitle && spec.lDate && spec.lRel ? spec : null;
     },
@@ -287,25 +288,28 @@ export function makeClient(token) {
       const [tasks, logs] = await Promise.all([
         queryAll(spec.db, { filter: { property: 'Routine', checkbox: { equals: true } } }),
         queryAll(spec.logDb)]);
-      const last = {};
+      const last = {}, car = {};
       for (const p of logs) {
         if (p.archived || p.in_trash) continue;
         const Q = p.properties || {}, d = ((Q[spec.lDate] || {}).date || {}).start || '', k = spec.lKm ? (Q[spec.lKm] || {}).number : null;
+        const dev = spec.lDevice ? ((Q[spec.lDevice] || {}).select || {}).name || '' : '';
+        if (dev && k != null && (!car[dev] || k > car[dev])) car[dev] = k;
         for (const r of ((Q[spec.lRel] || {}).relation || [])) {
-          const id = r.id.replace(/-/g, ''), x = last[id] || (last[id] = { date: '', km: null });
+          const id = r.id.replace(/-/g, ''), x = last[id] || (last[id] = { date: '', km: null, device: '' });
+          if (dev && d >= (x.devDate || '')) { x.device = dev; x.devDate = d; }
           if (d && d.slice(0, 10) > x.date) x.date = d.slice(0, 10);
           if (k != null && (x.km == null || k > x.km)) x.km = k;
         }
       }
       return tasks.filter(p => !p.archived && !p.in_trash).map(p => {
-        const Q = p.properties || {}, id = p.id.replace(/-/g, ''), l = last[id] || { date: '', km: null };
+        const Q = p.properties || {}, id = p.id.replace(/-/g, ''), l = last[id] || { date: '', km: null, device: '' };
         const every = (Q[spec.days] || {}).number || 0, everyKm = spec.km ? (Q[spec.km] || {}).number || 0 : 0;
-        return { id, name: txt(Q[spec.title] && Q[spec.title].title), every, everyKm, lastDate: l.date, lastKm: l.km };
+        return { id, name: txt(Q[spec.title] && Q[spec.title].title), every, everyKm, lastDate: l.date, lastKm: l.km, device: l.device, curKm: l.device ? car[l.device] ?? null : null };
       }).filter(r => r.every || r.everyKm);
     },
-    logRoutine: (spec, r, date, km) => req('POST', '/pages', { parent: { database_id: spec.logDb }, properties: {
-      [spec.lTitle]: { title: rt(r.name) }, [spec.lDate]: { date: { start: date } }, [spec.lRel]: { relation: [{ id: r.id }] },
-      ...(spec.lKm && km ? { [spec.lKm]: { number: km } } : {}) } }),
+    logRoutine: (spec, r, date, km, device) => req('POST', '/pages', { parent: { database_id: spec.logDb }, properties: {
+      [spec.lTitle]: { title: rt(r.name + (device && !r.device ? ' – ' + device : '')) }, [spec.lDate]: { date: { start: date } }, [spec.lRel]: { relation: [{ id: r.id }] },
+      ...(spec.lKm && km ? { [spec.lKm]: { number: km } } : {}), ...(spec.lDevice && (device || r.device) ? { [spec.lDevice]: { select: { name: device || r.device } } } : {}) } }),
 
     // ---- generic helpers ----
     async findDbByTitles(titles) {

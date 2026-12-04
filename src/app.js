@@ -323,7 +323,7 @@ function render() {
       <button class="chk${part ? ' part' : ''}" data-id="${h.id}" aria-label="${esc(h.name)} ${ok ? 'erledigt, ändern' : 'eintragen'}">${part || (pt && !ok) ? `<b class="pv">${esc(pt)}</b>` : `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12.5l4.5 4.5L19 7.5"/></svg>`}</button></li>`;
   }).join('') + rDue.map(r => { const ok = r.lastDate === sel, nx = routineNext(r);
     return `<li class="${ok ? 'ok' : ''}"><button class="t" data-routine="${r.id}">${ROUTINE_TIME}</button>
-      <button class="info" data-routine="${r.id}"><span class="n">🔁 ${esc(r.name)}</span><span class="m"><span class="k a">Routine</span> · ${ok ? 'erledigt' : !nx ? 'noch nie gemacht' : nx < sel ? 'überfällig seit ' + fmtDate(nx) : 'heute fällig'}${r.everyKm && r.lastKm != null && !ok ? ' · oder bei ' + fmtKm(r.lastKm + r.everyKm) + ' km' : ''}</span></button>
+      <button class="info" data-routine="${r.id}"><span class="n">🔁 ${esc(r.name)}</span><span class="m"><span class="k a">Routine</span> · ${ok ? 'erledigt' : !nx ? 'noch nie gemacht' : nx < sel ? 'überfällig seit ' + fmtDate(nx) : nx === sel ? 'heute fällig' : 'fällig ' + fmtDate(nx)}${ok ? '' : kmText(r)}</span></button>
       <button class="chk" data-routine="${r.id}" aria-label="${esc(r.name)} eintragen"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12.5l4.5 4.5L19 7.5"/></svg></button></li>`; }).join('')
     || '<li class="empty">Für diesen Tag ist nichts geplant.</li>';
 
@@ -333,9 +333,9 @@ function render() {
   const intv = sorted().filter(h => h.interval);
   const rts = routines.map(r => ({ r, next: routineNext(r) })).sort((a, b) => (a.next || '0').localeCompare(b.next || '0'));
   $('later').innerHTML = rts.map(({ r, next }) => {
-    const late = !next || next <= today;
+    const late = !next || next <= today || kmDue(r);
     const when = !next ? 'noch nie gemacht' : next < today ? 'überfällig seit ' + fmtDate(next) : next === today ? 'heute fällig' : 'fällig ' + fmtDate(next);
-    const kmTxt = r.everyKm ? (r.lastKm != null ? ' · oder bei ' + fmtKm(r.lastKm + r.everyKm) + ' km' : ' · alle ' + fmtKm(r.everyKm) + ' km') : '';
+    const kmTxt = r.everyKm ? (r.lastKm != null ? kmText(r) : ' · alle ' + fmtKm(r.everyKm) + ' km') : '';
     return `<button class="row2 rt${late ? ' late' : ''}" data-routine="${r.id}"><span>${esc(r.name)}</span><span>${when}${kmTxt}</span></button>`;
   }).join('') + intv.map(h => `<div class="row2"><span>${esc(h.icon)} ${esc(h.name)}</span><span>${h.next ? 'fällig ' + fmtDate(h.next) : 'kein Datum'}</span></div>`).join('');
   $('laterBox').hidden = !intv.length && !rts.length;
@@ -540,12 +540,19 @@ async function syncItems() {
 // ---------- routines from "Alle Aufgaben" ----------
 const fmtKm = n => Math.round(n).toLocaleString('de-DE');
 const routineNext = r => r.lastDate && r.every ? addDays(r.lastDate, r.every) : '';
-const ROUTINE_TIME = '09:00';
+const ROUTINE_TIME = '09:00', KM_WARN = 500;
+const cars = () => [...new Set(routines.filter(r => r.everyKm && r.device).map(r => r.device))];
+const isCarCheck = r => !r.everyKm && /auto/i.test(r.name) && cars().length > 0;
+const kmLeft = r => r.everyKm && r.lastKm != null && r.curKm != null ? r.lastKm + r.everyKm - r.curKm : null;
+const kmDue = r => { const k = kmLeft(r); return k != null && k <= KM_WARN; };
+const kmText = r => { const k = kmLeft(r); if (!r.everyKm || r.lastKm == null) return '';
+  return k == null || r.curKm <= r.lastKm ? ' · oder bei ' + fmtKm(r.lastKm + r.everyKm) + ' km'
+    : k < 0 ? ' · km-Grenze ' + fmtKm(-k) + ' km überschritten' : ' · noch ca. ' + fmtKm(k) + ' km'; };
 // due routines: today shows everything due or overdue (and what was done today), future days only what falls due that day
 function routinesOn(d) {
   const t = todayIso();
   return routines.filter(r => { const nx = routineNext(r);
-    if (d === t) return r.lastDate === t || !nx || nx <= t;
+    if (d === t) return r.lastDate === t || !nx || nx <= t || kmDue(r);
     return d > t && nx === d; });
 }
 async function syncRoutines() {
@@ -561,19 +568,29 @@ function openRoutine(id) {
   const lastTxt = r.lastDate ? 'Zuletzt: ' + fmtDate(r.lastDate) + (r.lastKm != null ? ' bei ' + fmtKm(r.lastKm) + ' km' : '') : 'Noch nie eingetragen';
   const next = routineNext(r);
   $('rInfo').textContent = parts + ' · ' + lastTxt + (next ? ' · Nächstes Mal: ' + fmtDate(next) : '') + (r.everyKm && r.lastKm != null ? ' oder bei ' + fmtKm(r.lastKm + r.everyKm) + ' km' : '');
-  $('rDate').value = todayIso(); $('rKm').value = ''; $('rKmBox').hidden = !r.everyKm;
+  $('rDate').value = todayIso();
+  const fields = r.everyKm ? [{ dev: '', label: 'km-Stand jetzt' }] : isCarCheck(r) ? cars().map(c => ({ dev: c, label: 'km-Stand ' + c + ' (freiwillig)' })) : [];
+  $('rKmBox').innerHTML = fields.map(f => `<label>${esc(f.label)}<input class="rkm" data-dev="${esc(f.dev)}" inputmode="numeric" placeholder="z. B. 121000" autocomplete="off"></label>`).join('');
+  $('rKmBox').hidden = !fields.length;
   $('routineDlg').showModal();
 }
 async function saveRoutine(e) {
   e.preventDefault(); const r = routineOpen; if (!r) return;
-  const date = $('rDate').value || todayIso(), km = r.everyKm ? Number(String($('rKm').value).replace(/[.\s]/g, '').replace(',', '.')) || 0 : 0;
+  const date = $('rDate').value || todayIso();
+  const vals = [...$('rKmBox').querySelectorAll('.rkm')].map(i => ({ dev: i.dataset.dev, km: Number(String(i.value).replace(/[.\s]/g, '').replace(',', '.')) || 0 }));
+  const km = r.everyKm ? (vals[0] || {}).km || 0 : 0;
   if (r.everyKm && !km) { toast('Bitte den km-Stand eintragen', true); return; }
   $('rSave').disabled = true;
   try {
-    await notion.logRoutine(routineSpec, r, date, km);
+    const carVals = vals.filter(v => v.dev && v.km);
+    if (carVals.length) for (const v of carVals) await notion.logRoutine(routineSpec, r, date, v.km, v.dev);
+    else await notion.logRoutine(routineSpec, r, date, km);
     if (date > (r.lastDate || '')) r.lastDate = date; if (km && (r.lastKm == null || km > r.lastKm)) r.lastKm = km;
+    const seen = [...carVals, ...(km && r.device ? [{ dev: r.device, km }] : [])];
+    for (const v of seen) for (const x of routines) if (x.device === v.dev && (x.curKm == null || v.km > x.curKm)) x.curKm = v.km;
     await save('routines', routines); $('routineDlg').close(); render();
-    toast('Eingetragen · nächstes Mal ' + fmtDate(routineNext(r)) + (r.everyKm ? ' oder bei ' + fmtKm(r.lastKm + r.everyKm) + ' km' : ''));
+    const oil = routines.filter(x => x.everyKm && carVals.some(v => v.dev === x.device)).map(x => x.device + ': ' + (kmLeft(x) < 0 ? 'Ölwechsel überfällig' : 'noch ca. ' + fmtKm(kmLeft(x)) + ' km')).join(' · ');
+    toast(oil || 'Eingetragen · nächstes Mal ' + fmtDate(routineNext(r)) + (r.everyKm ? ' oder bei ' + fmtKm(r.lastKm + r.everyKm) + ' km' : ''));
   } catch (err) { toast('Konnte nicht speichern: ' + err.message, true); }
   $('rSave').disabled = false;
 }
