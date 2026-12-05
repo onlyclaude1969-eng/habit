@@ -563,7 +563,15 @@ async function syncItems() {
 }
 // ---------- routines from "Alle Aufgaben" ----------
 const fmtKm = n => Math.round(n).toLocaleString('de-DE');
-const routineNext = r => r.lastDate && r.every ? addDays(r.lastDate, r.every) : '';
+// "Fester Tag": the weekday nearest to (last done + interval), so doing it a day or two late keeps the rhythm
+const WD = ['So', 'Mo', 'Di', 'Mi', 'Do', 'Fr', 'Sa'];
+const routineNext = r => {
+  if (!r.lastDate || !r.every) return '';
+  const base = addDays(r.lastDate, r.every), wd = WD.indexOf(r.fixed);
+  if (wd < 0) return base;
+  let diff = wd - new Date(base + 'T12:00:00').getDay(); if (diff > 3) diff -= 7; if (diff < -3) diff += 7;
+  return addDays(base, diff);
+};
 const ROUTINE_TIME = '09:00', KM_WARN = 500;
 const cars = () => [...new Set(routines.filter(r => r.everyKm && r.device).map(r => r.device))];
 const isCarCheck = r => !r.everyKm && /auto/i.test(r.name) && cars().length > 0;

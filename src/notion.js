@@ -289,7 +289,7 @@ export function makeClient(token) {
       if (!days || !logRel) return null;
       const logDb = P[logRel].relation.database_id.replace(/-/g, '');
       const L = (await req('GET', `/databases/${logDb}`)).properties || {}, ln = Object.keys(L);
-      const spec = { db: dbId, title: names.find(n => P[n].type === 'title'), days, km, logDb,
+      const spec = { db: dbId, title: names.find(n => P[n].type === 'title'), days, km, logDb, fixed: P['Fester Tag'] && P['Fester Tag'].type === 'select' ? 'Fester Tag' : null,
         lTitle: ln.find(n => L[n].type === 'title'), lDate: ln.find(n => L[n].type === 'date'),
         lKm: ln.find(n => L[n].type === 'number' && /km/i.test(n)) || null,
         lDevice: ln.find(n => L[n].type === 'select' && /ger(ä|a)t|auto|device/i.test(n)) || null,
@@ -316,7 +316,7 @@ export function makeClient(token) {
       return tasks.filter(p => !p.archived && !p.in_trash).map(p => {
         const Q = p.properties || {}, id = p.id.replace(/-/g, ''), l = last[id] || { date: '', km: null, device: '' };
         const every = (Q[spec.days] || {}).number || 0, everyKm = spec.km ? (Q[spec.km] || {}).number || 0 : 0;
-        return { id, name: txt(Q[spec.title] && Q[spec.title].title), every, everyKm, lastDate: l.date, lastKm: l.km, device: l.device, curKm: l.device ? car[l.device] ?? null : null };
+        return { id, name: txt(Q[spec.title] && Q[spec.title].title), every, everyKm, lastDate: l.date, lastKm: l.km, device: l.device, fixed: spec.fixed ? ((Q[spec.fixed] || {}).select || {}).name || '' : '', curKm: l.device ? car[l.device] ?? null : null };
       }).filter(r => r.every || r.everyKm);
     },
     logRoutine: (spec, r, date, km, device) => req('POST', '/pages', { parent: { database_id: spec.logDb }, properties: {
