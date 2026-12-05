@@ -173,9 +173,9 @@ async function loadHistory(force) {
 
 function setView(v) {
   view = v;
-  $('todayView').hidden = v !== 'today'; $('allView').hidden = v !== 'all'; $('shopView').hidden = v !== 'shop';
+  $('todayView').hidden = v !== 'today'; $('allView').hidden = v !== 'all'; $('shopView').hidden = v !== 'shop'; $('diaryView').hidden = v !== 'diary';
   for (const b of $('tabs').children) b.classList.toggle('on', b.dataset.view === v);
-  if (v === 'all') loadHistory(); else if (v === 'shop') { render(); syncShop(); } else render();
+  if (v === 'all') loadHistory(); else if (v === 'shop') { render(); syncShop(); } else if (v === 'diary') { render(); syncDiary(); } else render();
 }
 
 // ---------- shopping list (shared via its own Notion key if set) ----------
@@ -304,6 +304,7 @@ async function saveCapture(e) {
 function render() {
   if (view === 'all') { renderAll(); return; }
   if (view === 'shop') { renderShop(); return; }
+  if (view === 'diary') { renderDiary(); return; }
   $('ring').hidden = false;
   const today = todayIso(), dd = new Date(sel + 'T12:00:00');
   $('title').textContent = sel === today ? 'Heute' : wd(sel) + ', ' + dd.getDate() + '.' + (dd.getMonth() + 1) + '.';
@@ -378,6 +379,7 @@ async function sync(quiet) {
     try { await syncRoutines(); } catch (e) { if (e.code === 'offline') throw e; console.warn('Routinen', e); }
     for (const k of Object.keys(queue)) { lg[k] = { ...asEntry(queue[k]), id: (lg[k] && lg[k].id) || (log[k] && log[k].id) || '' }; }
     log = lg; lastSync = Date.now();
+    if (diaryOk()) { try { await syncDiary(true); } catch (e) { } }
     await persist(); render(); await reschedule();
     if (!quiet && !notion.local) toast('Mit Notion abgeglichen');
   } catch (e) {
@@ -420,6 +422,7 @@ async function setupNotifications() {
     await LocalNotifications.registerActionTypes({ types: [{ id: 'HABIT', actions: [{ id: 'done', title: 'Erledigt ✓' }, { id: 'snooze', title: 'In 15 Min.' }] }, { id: 'ANLASS', actions: [{ id: 'snooze', title: 'In 15 Min.' }] }] });
     await LocalNotifications.addListener('localNotificationActionPerformed', async ev => {
       const x = (ev.notification && ev.notification.extra) || {};
+      if (x.diary) { if (view !== 'diary') setView('diary'); openMoment(); return; }
       if (x.routines) { sel = todayIso(); if (view !== 'today') setView('today'); render(); return; }
       if (!x.hid) return;
       if (ev.actionId === 'done') { await setDone(x.hid, x.date, true); toast('Abgehakt: ' + (ev.notification.title || '')); }
@@ -480,6 +483,15 @@ async function reschedule() {
         list.push({ id: notifId(a.id, d), title: (a.icon ? a.icon + ' ' : '') + a.name + ' – nicht vergessen', body: open.map(x => '• ' + x.text).join('\n'),
           largeBody: open.map(x => '• ' + x.text).join('\n'), channelId: (CHANNELS[a.hint] || CHANNELS.Laut).id, actionTypeId: 'ANLASS',
           extra: { hid: a.id, aid: a.id, date: d }, smallIcon: 'ic_stat_habit', schedule: { at, allowWhileIdle: true } });
+      }
+    }
+    if (diaryOk() && cfg.diaryRemind !== false) {   // Tagebuch: one quiet evening note, skipped on days that already have a moment
+      const tm = /^\d{1,2}:\d{2}$/.test(cfg.diaryTime || '') ? cfg.diaryTime : '21:00', [hh, mm] = tm.split(':').map(Number);
+      const have = new Set(diary.entries.map(e => atDay(e.at)));
+      for (let i = 0; i < 14; i++) {
+        const d = addDays(todayIso(), i); if (have.has(d)) continue;
+        const at = new Date(d + 'T12:00:00'); at.setHours(hh, mm, 0, 0); if (at.getTime() <= now) continue;
+        list.push({ id: notifId('__diary', d), title: '📔 Was war heute?', body: 'Halte einen Moment fest – ein Satz reicht.', channelId: CHANNELS.Normal.id, extra: { diary: true, date: d }, smallIcon: 'ic_stat_habit', schedule: { at, allowWhileIdle: true } });
       }
     }
     for (let i = 0; i < list.length; i += 50) await LocalNotifications.schedule({ notifications: list.slice(i, i + 50) });
@@ -738,6 +750,228 @@ function openCapture(kind, text) {
   capUI(); $('capture').showModal(); if (!text) setTimeout(() => $('cText').focus(), 50);
 }
 
+// ---------- Tagebuch: moments with text, tags, photos and short clips ----------
+let diary = { entries: [], tags: [], titleKey: 'Moment' }, diaryFrom = '', diarySyncing = false, diaryTag = '', diaryLimit = 0;
+let moment = null;   // the moment being written: { id?, media: [{ kind, blob, url, name, dur }] }
+const MAX_CLIP_S = 60;
+const diaryOk = () => notion && !notion.local;
+const pad2 = n => String(n).padStart(2, '0');
+function isoLocal(d) {   // 2026-12-05T21:30:00+03:00
+  const o = -d.getTimezoneOffset(), s = o >= 0 ? '+' : '-', a = Math.abs(o);
+  return iso(d) + 'T' + pad2(d.getHours()) + ':' + pad2(d.getMinutes()) + ':00' + s + pad2(Math.floor(a / 60)) + ':' + pad2(a % 60);
+}
+const atDate = at => at && at.length > 10 ? new Date(at) : new Date((at || todayIso()) + 'T12:00:00');
+const atDay = at => iso(atDate(at));
+const atTime = at => at && at.length > 10 ? pad2(atDate(at).getHours()) + ':' + pad2(atDate(at).getMinutes()) : '';
+const dayLabel = d => { const t = todayIso(); if (d === t) return 'Heute'; if (d === addDays(t, -1)) return 'Gestern'; return wd(d) + ', ' + fmtDate(d); };
+const titleOf = (text, media) => { const l = String(text || '').trim().split('\n')[0].trim(); return l ? (l.length > 80 ? l.slice(0, 77) + '…' : l) : (media.some(m => m.kind === 'video') ? '🎬 Moment' : media.length ? '📷 Moment' : 'Moment'); };
+
+async function syncDiary(quiet) {
+  if (!diaryOk() || diarySyncing) return; diarySyncing = true;
+  try {
+    if (!cfg.diaryDb) { cfg.diaryDb = await notion.ensureDiaryDb(cfg.habitDb); await save('cfg', cfg); }
+    if (!diaryFrom) diaryFrom = addDays(todayIso(), -90);
+    diary = await notion.diary(cfg.diaryDb, diaryFrom); await save('diary', diary); $('dMsg').textContent = '';
+    if (view === 'diary') render();
+  } catch (e) {
+    if (e.status === 404 || e.code === 'object_not_found') { cfg.diaryDb = ''; await save('cfg', cfg); }
+    if (!quiet) toast('Tagebuch: ' + (e.code === 'offline' ? 'offline' : e.message), e.code !== 'offline');
+  } finally { diarySyncing = false; }
+}
+function renderDiary() {
+  $('title').textContent = 'Tagebuch'; $('ring').hidden = true;
+  if (!diaryOk()) { $('sub').textContent = ''; $('dList').innerHTML = '<p class="sub">Das Tagebuch braucht Notion (Fotos und Clips werden dort gespeichert). Verbinden: Einstellungen → „Mit Notion verbinden“.</p>';
+    for (const id of ['dNew', 'dSearch', 'dFilter', 'dMore']) $(id).hidden = true; return; }
+  for (const id of ['dNew', 'dSearch', 'dFilter']) $(id).hidden = false;
+  const q = $('dSearch').value.trim().toLowerCase();
+  const list = diary.entries.filter(e => (!diaryTag || e.tags.includes(diaryTag)) && (!q || (e.title + '\n' + e.text + '\n' + e.tags.join(' ')).toLowerCase().includes(q)));
+  const week = diary.entries.filter(e => atDay(e.at) >= addDays(todayIso(), -6)).length;
+  $('sub').textContent = week + (week === 1 ? ' Moment' : ' Momente') + ' in den letzten 7 Tagen';
+  $('dFilter').innerHTML = [['', 'Alle'], ...diary.tags.map(t => [t.name, t.name])].map(([v, l]) => `<button type="button" class="chip${diaryTag === v ? ' on' : ''}" data-dtag="${esc(v)}">${esc(l)}</button>`).join('');
+  let html = '', last = '';
+  for (const e of list) {
+    const d = atDay(e.at); if (d !== last) { html += `<div class="dday">${esc(dayLabel(d))}</div>`; last = d; }
+    const body = e.text || (e.title.includes('Moment') ? '' : e.title);
+    html += `<button type="button" class="dent" data-dent="${e.id}"><span class="dt">${esc(atTime(e.at))}${e.media ? ' · ' + (e.media === 1 ? '1 Foto/Clip' : e.media + ' Fotos/Clips') : ''}</span>
+      <span class="dx">${esc(body || e.title)}</span>${e.tags.map(t => `<span class="tg">${esc(t)}</span>`).join('')}</button>`;
+  }
+  $('dList').innerHTML = html || `<p class="empty">${q || diaryTag ? 'Nichts gefunden in den geladenen Wochen.' : 'Noch keine Momente. Tippe oben auf „Moment festhalten“.'}</p>`;
+  $('dMore').hidden = !diaryFrom; $('dMore').textContent = 'Ältere laden (vor ' + fmtDate(diaryFrom || todayIso()) + ')';
+  $('dRemOn').checked = cfg.diaryRemind !== false; $('dRemTime').value = cfg.diaryTime || '21:00'; $('dRemTime').disabled = cfg.diaryRemind === false;
+}
+
+// --- writing a moment ---
+function openMoment(entry) {
+  if (!diaryOk()) { toast('Das Tagebuch braucht Notion', true); return; }
+  moment = { id: entry ? entry.id : '', tags: new Set(entry ? entry.tags : []), media: [] };
+  $('mTitle').textContent = entry ? 'Moment bearbeiten' : 'Moment festhalten';
+  $('mText').value = entry ? entry.text || (entry.title.includes('Moment') ? '' : entry.title) : '';
+  const d = entry ? atDate(entry.at) : new Date();
+  $('mWhen').value = iso(d) + 'T' + pad2(d.getHours()) + ':' + pad2(d.getMinutes());
+  $('mNewTagBox').hidden = true; momentTagsUI(); momentMediaUI();
+  $('mMediaNote').textContent = entry && entry.media ? 'Schon gespeicherte Fotos/Clips bleiben. Neue werden dazugelegt.' : '';
+  $('momentDlg').showModal(); if (!entry) setTimeout(() => $('mText').focus(), 50);
+  if (!diaryLimit) notion.maxUpload().then(n => { diaryLimit = n; }).catch(() => { });
+}
+function momentTagsUI() {
+  const names = diary.tags.map(t => t.name); for (const t of moment.tags) if (!names.includes(t)) names.push(t);
+  $('mTags').innerHTML = names.map(n => `<button type="button" class="chip${moment.tags.has(n) ? ' on' : ''}" data-mtag="${esc(n)}">${esc(n)}</button>`).join('') + '<button type="button" class="chip addtag" id="mAddTag">+ Tag</button>';
+}
+function momentMediaUI() {
+  $('mThumbs').innerHTML = moment.media.map((m, n) => `<span class="pt">${m.kind === 'video' ? `<span class="vt">🎬<br>${m.dur ? Math.round(m.dur) + ' s' : 'Clip'}</span>` : `<img class="thumb" src="${m.url}" alt="Foto">`}<button type="button" class="px" data-mdrop="${n}" aria-label="entfernen">×</button></span>`).join('');
+}
+let rawResolve = null;
+function pickRaw(inputId) { return new Promise(res => { rawResolve = res; const inp = $(inputId); inp.value = ''; inp.click(); }); }
+function onRawFile(e) { const r = rawResolve; rawResolve = null; if (r) r([...(e.target.files || [])].slice(0, 10)); }
+const videoDuration = file => new Promise(res => { const v = document.createElement('video'), u = URL.createObjectURL(file); v.preload = 'metadata';
+  v.onloadedmetadata = () => { const d = v.duration; URL.revokeObjectURL(u); res(isFinite(d) ? d : 0); }; v.onerror = () => { URL.revokeObjectURL(u); res(0); }; v.src = u; });
+async function addMomentFiles(files) {
+  if (!files || !moment) return;
+  for (const f of files) {
+    if ((f.type || '').startsWith('video/')) {
+      const dur = await videoDuration(f);
+      if (dur > MAX_CLIP_S) { toast('Clip zu lang (' + Math.round(dur) + ' s). Höchstens ' + MAX_CLIP_S + ' Sekunden.', true); continue; }
+      moment.media.push({ kind: 'video', blob: f, dur });
+    } else {
+      try { const b = await shrinkPhoto(f); moment.media.push({ kind: 'image', blob: b, url: URL.createObjectURL(b) }); } catch (err) { toast('Ein Foto konnte nicht gelesen werden', true); }
+    }
+  }
+  momentMediaUI();
+}
+
+// Re-encodes a clip so it fits Notion's per-file limit. Runs in real time (a 20 s clip takes about 20 s).
+const NOTION_VIDEO = /^video\/(mp4|webm|quicktime|3gpp|3gpp2|mpeg|ogg)$/;
+async function shrinkVideo(file, maxBytes, onProgress) {
+  const baseType = (file.type || '').split(';')[0];
+  if (file.size <= maxBytes * 0.95 && NOTION_VIDEO.test(baseType)) return { blob: file, type: baseType, ext: (file.name.split('.').pop() || 'mp4').toLowerCase() };
+  if (typeof MediaRecorder === 'undefined') throw new Error('Dieses Handy kann Clips nicht verkleinern');
+  const url = URL.createObjectURL(file), v = document.createElement('video');
+  v.src = url; v.playsInline = true; v.preload = 'auto';
+  await new Promise((res, rej) => { v.onloadedmetadata = res; v.onerror = () => rej(new Error('Clip nicht lesbar')); });
+  const dur = isFinite(v.duration) && v.duration > 0 ? v.duration : MAX_CLIP_S;
+  const audioBps = 64000, videoBps = Math.min(2500000, Math.floor(maxBytes * 0.85 * 8 / dur) - audioBps);
+  if (videoBps < 250000) { URL.revokeObjectURL(url); throw new Error('Clip zu lang für Notion – bitte kürzer aufnehmen'); }
+  const long = videoBps > 1200000 ? 1280 : 854, k = Math.min(1, long / Math.max(v.videoWidth || long, v.videoHeight || long));
+  const c = document.createElement('canvas'); c.width = Math.max(2, Math.round((v.videoWidth || 640) * k / 2) * 2); c.height = Math.max(2, Math.round((v.videoHeight || 360) * k / 2) * 2);
+  const g = c.getContext('2d');
+  const ac = new (window.AudioContext || window.webkitAudioContext)(), src = ac.createMediaElementSource(v), dest = ac.createMediaStreamDestination(); src.connect(dest);   // not routed to the speaker: silent while encoding
+  const stream = new MediaStream([...c.captureStream(30).getVideoTracks(), ...dest.stream.getAudioTracks()]);
+  const mime = ['video/mp4;codecs=avc1.42E01E,mp4a.40.2', 'video/mp4', 'video/webm;codecs=vp8,opus', 'video/webm'].find(m => MediaRecorder.isTypeSupported(m)) || '';
+  const rec = new MediaRecorder(stream, { ...(mime ? { mimeType: mime } : {}), videoBitsPerSecond: videoBps, audioBitsPerSecond: audioBps });
+  const chunks = []; rec.ondataavailable = ev => { if (ev.data && ev.data.size) chunks.push(ev.data); };
+  const draw = () => { g.drawImage(v, 0, 0, c.width, c.height); if (!v.ended && !v.paused) (v.requestVideoFrameCallback ? v.requestVideoFrameCallback(draw) : requestAnimationFrame(draw)); };
+  const done = new Promise(res => { rec.onstop = res; });
+  const guard = setTimeout(() => { try { v.pause(); rec.state !== 'inactive' && rec.stop(); } catch (e) { } }, (dur + 15) * 1000);
+  v.onended = () => { try { rec.state !== 'inactive' && rec.stop(); } catch (e) { } };
+  v.ontimeupdate = () => onProgress && onProgress(Math.min(1, v.currentTime / dur));
+  try { await ac.resume(); rec.start(1000); await v.play(); draw(); await done; }
+  finally { clearTimeout(guard); try { await ac.close(); } catch (e) { } URL.revokeObjectURL(url); }
+  const type = (rec.mimeType || mime || 'video/webm').split(';')[0], blob = new Blob(chunks, { type });
+  if (!blob.size) throw new Error('Clip konnte nicht verkleinert werden');
+  if (blob.size > maxBytes) throw new Error('Clip auch verkleinert noch zu groß – bitte kürzer aufnehmen');
+  return { blob, type, ext: type.includes('mp4') ? 'mp4' : 'webm' };
+}
+
+async function saveMoment(ev) {
+  ev.preventDefault(); const m = moment; if (!m) return;
+  const text = $('mText').value.trim();
+  if (!text && !m.media.length) { toast('Schreib etwas oder füge ein Foto/Clip hinzu', true); return; }
+  const when = $('mWhen').value ? new Date($('mWhen').value) : new Date();
+  const old = m.id ? diary.entries.find(x => x.id === m.id) : null;
+  const e = { title: titleOf(text, m.media), text, at: isoLocal(isNaN(when) ? new Date() : when), tags: [...m.tags], media: (old ? old.media : 0) };
+  $('momentDlg').close();
+  let id = m.id;
+  try {
+    if (!cfg.diaryDb) await syncDiary(true);
+    if (!cfg.diaryDb) throw new Error('Tagebuch-Datenbank nicht gefunden');
+    if (id) await notion.editDiary(id, e, diary.titleKey); else id = (await notion.addDiary(cfg.diaryDb, e, diary.titleKey)).id;
+  } catch (err) {
+    toast((err.code === 'offline' ? 'Offline – nicht gespeichert. ' : 'Nicht gespeichert: ' + err.message + '. ') + 'Text ist noch im Fenster.', true);
+    moment = m; $('momentDlg').showModal(); return;
+  }
+  if (old) Object.assign(old, e); else diary.entries.unshift({ ...e, id });
+  diary.entries.sort((a, b) => atDate(b.at) - atDate(a.at));
+  await save('diary', diary); render();
+  if (!m.media.length) { toast('Moment gespeichert'); reschedule(); return; }
+  let n = 0;
+  const limit = Math.min(diaryLimit || await notion.maxUpload().catch(() => 5242880), 20 * 1024 * 1024);
+  for (const x of m.media) {
+    try {
+      if (x.kind === 'video') {
+        toast('Clip wird vorbereitet …');
+        const v = await shrinkVideo(x.blob, limit, p => toast('Clip wird verkleinert … ' + Math.round(p * 100) + ' %'));
+        toast('Clip wird hochgeladen …');
+        await notion.addVideoBlock(id, await notion.uploadFile(v.blob, 'clip-' + todayIso() + '.' + v.ext, v.type));
+      } else {
+        await notion.addPhotoBlock(id, await notion.uploadPhoto(x.blob, 'foto-' + todayIso() + '.jpg'));
+      }
+      n++;
+    } catch (err) { toast((x.kind === 'video' ? 'Clip' : 'Foto') + ' nicht gespeichert: ' + err.message, true); await new Promise(r => setTimeout(r, 2500)); }
+  }
+  const ent = diary.entries.find(x => x.id === id);
+  if (n && ent) { ent.media = (ent.media || 0) + n; try { await notion.editDiary(id, ent, diary.titleKey); } catch (e2) { } await save('diary', diary); render(); }
+  if (n === m.media.length) toast('Moment gespeichert' + (n ? ' (' + n + (n === 1 ? ' Foto/Clip)' : ' Fotos/Clips)') : ''));
+  reschedule();
+}
+async function addMomentTag() {
+  const name = $('mNewTag').value.trim().replace(/,/g, ' '); if (!name || !moment) return;
+  $('mNewTag').value = ''; $('mNewTagBox').hidden = true; moment.tags.add(name);
+  if (!diary.tags.some(t => t.name.toLowerCase() === name.toLowerCase())) {
+    diary.tags.push({ name }); momentTagsUI();
+    try { diary.tags = await notion.addDiaryTag(cfg.diaryDb, diary.tags.filter(t => t.id), name); await save('diary', diary); } catch (e) { /* saved with the next moment anyway */ }
+  }
+  momentTagsUI();
+}
+
+// --- reading a moment ---
+let viewing = null;
+async function showMoment(id) {
+  const e = diary.entries.find(x => x.id === id); if (!e) return; viewing = e;
+  const d = atDay(e.at);
+  $('vWhen').textContent = dayLabel(d) + (d !== todayIso() && d !== addDays(todayIso(), -1) ? '' : ', ' + fmtDate(d)) + (atTime(e.at) ? ' · ' + atTime(e.at) : '');
+  $('vText').textContent = e.text || e.title;
+  $('vTags').innerHTML = e.tags.map(t => `<span class="tg">${esc(t)}</span>`).join('');
+  $('vMedia').innerHTML = e.media ? '<p class="sub">Fotos/Clips werden geladen …</p>' : '';
+  $('vDel').dataset.confirm = ''; $('vDel').textContent = 'Löschen';
+  $('diaryDlg').showModal();
+  if (!e.media) return;
+  try {
+    const ms = await notion.listMediaBlocks(e.id); if (viewing !== e) return;
+    $('vMedia').innerHTML = ms.map(m => m.type === 'video' ? `<video src="${esc(m.url)}" controls preload="metadata" playsinline></video>` : `<img src="${esc(m.url)}" alt="Foto">`).join('') || '<p class="sub">Keine Fotos/Clips gefunden.</p>';
+  } catch (err) { $('vMedia').innerHTML = '<p class="sub">' + (err.code === 'offline' ? 'Offline – Fotos/Clips brauchen Internet.' : 'Nicht ladbar: ' + esc(err.message)) + '</p>'; }
+}
+async function deleteMoment() {
+  const e = viewing; if (!e) return;
+  if ($('vDel').dataset.confirm !== '1') { $('vDel').dataset.confirm = '1'; $('vDel').textContent = 'Wirklich löschen?'; return; }
+  $('diaryDlg').close(); diary.entries = diary.entries.filter(x => x !== e); render();
+  try { await notion.removeDiary(e.id); await save('diary', diary); toast('Gelöscht (in Notion im Papierkorb)'); }
+  catch (err) { diary.entries.push(e); diary.entries.sort((a, b) => atDate(b.at) - atDate(a.at)); render(); toast('Nicht gelöscht: ' + err.message, true); }
+}
+function bindDiary() {
+  $('dNew').addEventListener('click', () => openMoment());
+  $('dSearch').addEventListener('input', () => renderDiary());
+  $('dFilter').addEventListener('click', e => { const b = e.target.closest('[data-dtag]'); if (b) { diaryTag = b.dataset.dtag; renderDiary(); } });
+  $('dList').addEventListener('click', e => { const b = e.target.closest('[data-dent]'); if (b) showMoment(b.dataset.dent); });
+  $('dMore').addEventListener('click', () => { diaryFrom = addDays(diaryFrom || todayIso(), -180); toast('Lade ältere Momente …'); syncDiary(); });
+  $('dRemOn').addEventListener('change', async () => { cfg.diaryRemind = $('dRemOn').checked; await save('cfg', cfg); renderDiary(); reschedule(); });
+  $('dRemTime').addEventListener('change', async () => { if (!/^\d{1,2}:\d{2}$/.test($('dRemTime').value)) return; cfg.diaryTime = $('dRemTime').value; await save('cfg', cfg); reschedule(); toast('Erinnerung um ' + cfg.diaryTime); });
+  $('mForm').addEventListener('submit', saveMoment);
+  $('mCancel').addEventListener('click', () => { $('momentDlg').close(); moment = null; });
+  $('mTags').addEventListener('click', e => {
+    if (e.target.closest('#mAddTag')) { $('mNewTagBox').hidden = false; $('mNewTag').focus(); return; }
+    const b = e.target.closest('[data-mtag]'); if (!b) return; const t = b.dataset.mtag; if (moment.tags.has(t)) moment.tags.delete(t); else moment.tags.add(t); momentTagsUI(); });
+  $('mNewTagOk').addEventListener('click', addMomentTag);
+  $('mNewTag').addEventListener('keydown', e => { if (e.key === 'Enter') { e.preventDefault(); addMomentTag(); } });
+  $('mCam').addEventListener('click', async () => { const bls = await pickPhotos(true); if (bls && bls.length && moment) { for (const b of bls) moment.media.push({ kind: 'image', blob: b, url: URL.createObjectURL(b) }); momentMediaUI(); } });
+  $('mClip').addEventListener('click', async () => addMomentFiles(await pickRaw('fileClip')));
+  $('mGal').addEventListener('click', async () => addMomentFiles(await pickRaw('fileMedia')));
+  for (const id of ['fileClip', 'fileMedia']) { $(id).addEventListener('change', onRawFile); $(id).addEventListener('cancel', () => { if (rawResolve) { rawResolve(null); rawResolve = null; } }); }
+  $('mThumbs').addEventListener('click', e => { const d = e.target.closest('[data-mdrop]'); if (d && moment) { moment.media.splice(Number(d.dataset.mdrop), 1); momentMediaUI(); } });
+  $('vClose').addEventListener('click', () => { $('diaryDlg').close(); viewing = null; });
+  $('vEdit').addEventListener('click', () => { const e = viewing; $('diaryDlg').close(); if (e) openMoment(e); });
+  $('vDel').addEventListener('click', deleteMoment);
+}
+
 // ---------- editor ----------
 const EMOJIS = ['🙏','📖','✝️','⛪','🕯️','🎵','💊','💧','🧪','🩺','❤️','🫀','🏃','🚶','🥾','🚴','🏋️','🧘','🛌','😴','🥗','🍎','🫖','🚭','🌱','🌳','🪴','🐔','🐐','🐕','🧹','🧺','🔧','🚗','🔥','🧱','📚','✍️','🗣️','🇮🇹','💻','📧','💰','📞','👨‍👩‍👧','🤝','☀️','🌙','⏰','✅','⭐','🎯'];
 const HINT_NOTES = { Laut: 'Ton, Vibration und Pop-up oben auf dem Bildschirm.', Normal: 'Ton, nur in der Benachrichtigungsleiste.', Leise: 'Ohne Ton, nur in der Leiste.', Aus: 'Keine Erinnerung – nur in der Liste zum Abhaken.' };
@@ -880,6 +1114,7 @@ async function finishSetup(token, ids) {
 
 // ---------- wire up ----------
 function bind() {
+  bindDiary();
   $('days').addEventListener('click', e => { const b = e.target.closest('.day'); if (b) { sel = b.dataset.d; render(); } });
   $('list').addEventListener('click', e => {
     const rb = e.target.closest('[data-routine]'); if (rb) { longPressed = false; return openRoutine(rb.dataset.routine); }
@@ -890,7 +1125,7 @@ function bind() {
       return; }
     const ed = e.target.closest('[data-edit]'); if (ed) openEditor(habits.find(x => x.id === ed.dataset.edit));
   });
-  $('addBtn').addEventListener('click', () => { if (notion) openCapture(); });
+  $('addBtn').addEventListener('click', () => { if (!notion) return; if (view === 'diary') openMoment(); else openCapture(); });
   let lpTimer = null;
   $('list').addEventListener('pointerdown', e => { const c = e.target.closest('.chk'); if (!c || c.dataset.routine) return; clearTimeout(lpTimer); lpTimer = setTimeout(() => { longPressed = true; openEntry(c.dataset.id, sel); }, 550); });
   for (const ev of ['pointerup', 'pointerleave', 'pointercancel']) $('list').addEventListener(ev, () => clearTimeout(lpTimer));
@@ -990,7 +1225,7 @@ function bind() {
   $('closeSet').addEventListener('click', () => $('settings').close());
   $('logoutBtn').addEventListener('click', async () => {
     if ($('logoutBtn').dataset.confirm !== '1') { $('logoutBtn').dataset.confirm = '1'; $('logoutBtn').textContent = 'Wirklich trennen?'; return; }
-    cfg = { token: '', habitDb: '', logDb: '', mode: '' }; habits = []; log = {}; queue = {}; items = [];
+    cfg = { token: '', habitDb: '', logDb: '', mode: '' }; habits = []; log = {}; queue = {}; items = []; diary = { entries: [], tags: [], titleKey: 'Moment' }; diaryFrom = ''; await save('diary', diary);
     await save('cfg', cfg); await persist(); if (native) { const p = await LocalNotifications.getPending(); if (p.notifications.length) await LocalNotifications.cancel({ notifications: p.notifications.map(n => ({ id: n.id })) }); }
     $('settings').close(); $('logoutBtn').dataset.confirm = ''; $('logoutBtn').textContent = 'Notion trennen'; showSetup('stToken');
   });
@@ -998,14 +1233,14 @@ function bind() {
   if (native) {
     App.addListener('appStateChange', ({ isActive }) => { if (isActive && notion) { if (sel < addDays(todayIso(), -6)) sel = todayIso(); sync(true); syncShop(true); } });
     ShareIn.addListener('shared', ({ text }) => { if (!text) return; if (!notion) { toast('Erst einrichten, dann teilen', true); return; } for (const d of ['editor', 'settings', 'detail', 'listDlg', 'entryDlg']) if ($(d).open) $(d).close(); if ($('capture').open) $('capture').close(); openCapture('idea', text); });
-    App.addListener('backButton', () => { for (const d of ['editor', 'settings', 'detail', 'listDlg', 'capture', 'entryDlg', 'storeDlg', 'moveDlg', 'routineDlg', 'itemDlg', 'photoDlg']) if ($(d).open) { $(d).close(); return; } App.exitApp(); });
+    App.addListener('backButton', () => { for (const d of ['editor', 'settings', 'detail', 'listDlg', 'capture', 'entryDlg', 'storeDlg', 'moveDlg', 'routineDlg', 'itemDlg', 'photoDlg', 'diaryDlg', 'momentDlg']) if ($(d).open) { $(d).close(); return; } App.exitApp(); });
   }
 }
 
 (async function start() {
   bind();
   cfg = await load('cfg', cfg);
-  habits = await load('habits', []); log = await load('log', {}); queue = await load('queue', {}); slots = await load('slots', {}); items = await load('items', []); keepDone = await load('keepDone', {}); routines = await load('routines', []); shop = await load('shop', shop);
+  habits = await load('habits', []); log = await load('log', {}); queue = await load('queue', {}); slots = await load('slots', {}); items = await load('items', []); keepDone = await load('keepDone', {}); routines = await load('routines', []); shop = await load('shop', shop); diary = await load('diary', diary);
   { const hs = await load('history', {}); history = hs.history || {}; histAt = hs.histAt || 0; }
   if (cfg.mode === 'local') notion = makeLocalStore(); else if (cfg.token) notion = makeClient(cfg.token);
   await setupNotifications();

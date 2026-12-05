@@ -8,6 +8,8 @@ export const LOG_DB_TITLE = 'Habit-Log';
 export const LIST_DB_TITLE = 'Anlass-Liste';
 export const SHOP_DB_TITLE = 'Einkaufsliste';
 export const DEFAULT_STORES = ['Supermarkt', 'Gemüseladen', 'Baumarkt', 'Freitagsmarkt', 'Aus dem Ausland'];
+export const DIARY_DB_TITLE = 'Tagebuch';
+export const DEFAULT_TAGS = [['Familie', 'pink'], ['Freunde', 'orange'], ['Arbeit', 'blue'], ['Gemeinde', 'purple'], ['Hof', 'green'], ['Natur', 'brown'], ['Unterwegs', 'yellow'], ['Gedanke', 'gray']];
 const IDEA_DB_TITLES = ['Notizen & Ideen', 'Ideen', 'Notizen'];
 const TASK_DB_TITLES = ['Alle Aufgaben', 'Aufgaben', 'Tasks'];
 const INBOX_DB_TITLE = 'Eingang';
@@ -378,13 +380,14 @@ export function makeClient(token) {
       if (Object.keys(missing).length) await req('PATCH', `/databases/${dbId}`, { properties: missing });
       return true;
     },
-    async uploadPhoto(blob, name) {
-      const fu = await req('POST', '/file_uploads', { mode: 'single_part', filename: name, content_type: 'image/jpeg' });
-      const fd = new FormData(); fd.append('file', new File([blob], name, { type: 'image/jpeg' }));
+    uploadPhoto(blob, name) { return this.uploadFile(blob, name, 'image/jpeg'); },
+    async uploadFile(blob, name, type) {
+      const fu = await req('POST', '/file_uploads', { mode: 'single_part', filename: name, content_type: type });
+      const fd = new FormData(); fd.append('file', new File([blob], name, { type }));
       let res;
       try { res = await fetch(API + `/file_uploads/${fu.id}/send`, { method: 'POST', headers: { Authorization: 'Bearer ' + token, 'Notion-Version': VERSION }, body: fd }); }
       catch (e) { throw new NotionError(0, 'offline', 'Keine Internetverbindung'); }
-      if (!res.ok) { let d = null; try { d = await res.json(); } catch (e) { } throw new NotionError(res.status, d && d.code, (d && d.message) || 'Foto-Upload fehlgeschlagen'); }
+      if (!res.ok) { let d = null; try { d = await res.json(); } catch (e) { } throw new NotionError(res.status, d && d.code, (d && d.message) || 'Upload fehlgeschlagen'); }
       return fu.id;
     },
     setPhoto: (pageId, prop, uploadId, name) => req('PATCH', `/pages/${pageId}`, { properties: { [prop]: { files: uploadId ? [{ type: 'file_upload', file_upload: { id: uploadId }, name }] : [] } } }).then(p => photoOf(p.properties && p.properties[prop])),
@@ -396,6 +399,60 @@ export function makeClient(token) {
     removeBlock: (id) => req('DELETE', `/blocks/${id}`),
     setCount: (pageId, prop, n) => req('PATCH', `/pages/${pageId}`, { properties: { [prop]: { number: n } } }),
     addPhotoBlock: (pageId, uploadId) => req('PATCH', `/blocks/${pageId}/children`, { children: [{ object: 'block', type: 'image', image: { type: 'file_upload', file_upload: { id: uploadId } } }] }),
+
+    // ---- Tagebuch: moments with text, tags, photos and short clips ----
+    // Text sits in the "Text" property (so the list needs no extra calls); photos and clips are blocks in the page.
+    async ensureDiaryDb(habitDbId) {
+      const id = await this.findDbByTitles([DIARY_DB_TITLE]);
+      if (id) return id;
+      const made = await req('POST', '/databases', {
+        parent: { type: 'page_id', page_id: await this.parentPageOf(habitDbId) },
+        title: rt(DIARY_DB_TITLE),
+        properties: {
+          Moment: { title: {} },
+          Datum: { date: {} },
+          Text: { rich_text: {} },
+          Tags: { multi_select: { options: DEFAULT_TAGS.map(([name, color]) => ({ name, color })) } },
+          Medien: { number: {} },
+        },
+      });
+      return made.id;
+    },
+    async diary(dbId, from) {
+      const db = await req('GET', `/databases/${dbId}`);
+      const tags = ((db.properties && db.properties.Tags && db.properties.Tags.multi_select && db.properties.Tags.multi_select.options) || []).map(o => ({ id: o.id, name: o.name, color: o.color }));
+      const titleKey = Object.keys(db.properties || {}).find(k => db.properties[k].type === 'title') || 'Moment';
+      const rows = await queryAll(dbId, { filter: { property: 'Datum', date: { on_or_after: from } }, sorts: [{ property: 'Datum', direction: 'descending' }] });
+      const entries = rows.filter(p => !p.archived && !p.in_trash).map(p => {
+        const P = p.properties || {};
+        return { id: p.id.replace(/-/g, ''), title: txt(P[titleKey] && P[titleKey].title), text: txt(P.Text && P.Text.rich_text),
+          at: (P.Datum && P.Datum.date && P.Datum.date.start) || p.created_time, tags: ((P.Tags && P.Tags.multi_select) || []).map(o => o.name),
+          media: (P.Medien && P.Medien.number) || 0, url: p.url };
+      });
+      return { entries, tags, titleKey };
+    },
+    diaryProps(e, titleKey) {
+      const chunks = []; const t = String(e.text || ''); for (let i = 0; i < t.length && chunks.length < 50; i += 1900) chunks.push({ type: 'text', text: { content: t.slice(i, i + 1900) } });
+      return { [titleKey || 'Moment']: { title: rt(e.title) }, Datum: { date: { start: e.at } }, Text: { rich_text: chunks },
+        Tags: { multi_select: (e.tags || []).map(name => ({ name })) }, Medien: { number: e.media || 0 } };
+    },
+    addDiary(dbId, e, titleKey) { return req('POST', '/pages', { parent: { database_id: dbId }, properties: this.diaryProps(e, titleKey) }).then(p => ({ id: p.id.replace(/-/g, ''), url: p.url })); },
+    editDiary(id, e, titleKey) { return req('PATCH', `/pages/${id}`, { properties: this.diaryProps(e, titleKey) }); },
+    removeDiary: (id) => req('PATCH', `/pages/${id}`, { archived: true }),
+    // Adds a tag to the list in Notion right away (existing tags are passed back unchanged).
+    addDiaryTag: (dbId, tags, name) => req('PATCH', `/databases/${dbId}`, { properties: { Tags: { multi_select: { options: [...tags.map(t => ({ id: t.id, name: t.name, color: t.color })), { name }] } } } })
+      .then(db => ((db.properties.Tags.multi_select || {}).options || []).map(o => ({ id: o.id, name: o.name, color: o.color }))),
+    addVideoBlock: (pageId, uploadId) => req('PATCH', `/blocks/${pageId}/children`, { children: [{ object: 'block', type: 'video', video: { type: 'file_upload', file_upload: { id: uploadId } } }] }),
+    async listMediaBlocks(pageId) {
+      const r = await req('GET', `/blocks/${pageId}/children?page_size=100`);
+      return (r.results || []).filter(b => (b.type === 'image' || b.type === 'video') && !b.archived && !b.in_trash)
+        .map(b => { const m = b[b.type]; return { type: b.type, url: (m.file && m.file.url) || (m.external && m.external.url) || '' }; }).filter(x => x.url);
+    },
+    // Largest file this workspace accepts (free: 5 MiB). Falls back to 5 MiB if Notion does not say.
+    async maxUpload() {
+      try { const me = await req('GET', '/users/me'); const n = me && me.bot && me.bot.workspace_limits && me.bot.workspace_limits.max_file_upload_size_in_bytes; return n || 5242880; }
+      catch (e) { if (e.code === 'offline') throw e; return 5242880; }
+    },
 
     // ---- quick capture: idea / task ----
     async findInbox(habitDbId) {

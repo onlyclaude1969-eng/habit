@@ -4,6 +4,9 @@ Habit-Tracker für Android, der alles im **eigenen Notion** speichert. Erinnert 
 
 **Download:** https://github.com/onlyclaude1969-eng/habit/releases/latest/download/habit.apk
 
+## Tagebuch
+Reiter „Tagebuch“: Momente mit Text, Tags, Fotos und kurzen Clips (bis 60 s) festhalten und später durchsuchen. Die App legt in Notion die Datenbank „Tagebuch“ an (neben „Gewohnheiten“). Tags kommen aus der Spalte „Tags“ – in der App hinzufügen, in Notion umbenennen oder löschen. Clips, die größer sind als das Upload-Limit des Notion-Workspace (kostenlos: 5 MB), verkleinert die App vor dem Hochladen (dauert etwa so lange wie der Clip). Abends erinnert die App, wenn heute noch kein Moment eingetragen ist (Uhrzeit im Reiter einstellbar).
+
 ## Ohne Notion
 Beim Start „Ohne Notion starten“ wählen: alles bleibt nur auf dem Handy. Sicherung über Einstellungen → „Sicherung kopieren“. Später „Mit Notion verbinden“ überträgt alles nach Notion.
 

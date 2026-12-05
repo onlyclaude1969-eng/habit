@@ -103,7 +103,7 @@ textarea{width:100%;font:inherit;font-size:14px;padding:10px;border-radius:12px;
 .btn.big{font-size:26px;padding:0;min-height:52px}
 .step{display:flex;align-items:center;gap:10px;padding:10px 4px;font-size:16px;color:var(--ink);border-bottom:1px solid var(--line)}
 .step input{width:22px;height:22px;min-height:0}
-.tabs{display:grid;grid-template-columns:1fr 1fr 1fr;background:var(--card);border-radius:14px;padding:4px;margin-bottom:14px}
+.tabs{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));background:var(--card);border-radius:14px;padding:4px;margin-bottom:14px}
 .stores{display:flex;gap:8px;overflow-x:auto;padding-bottom:6px;margin-bottom:10px;scrollbar-width:none}
 .store{flex:none;border:0;background:var(--card);border-radius:20px;padding:10px 14px;min-height:44px;cursor:pointer;white-space:nowrap}
 .store b{background:var(--task);color:#fff;border-radius:10px;padding:1px 7px;font-size:12px;margin-left:4px}
@@ -129,7 +129,7 @@ textarea{width:100%;font:inherit;font-size:14px;padding:10px;border-radius:12px;
 .seg{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:6px;margin-bottom:6px}
 .seg button{border:1px solid var(--line);background:var(--bg);border-radius:12px;padding:10px 6px;min-height:44px;cursor:pointer;font-weight:600}
 .seg button.on{background:var(--acc);color:var(--bg);border-color:var(--acc)}
-.tabs button{border:0;background:none;border-radius:10px;padding:10px;min-height:44px;font-weight:600;color:var(--mute);cursor:pointer}
+.tabs button{border:0;background:none;border-radius:10px;padding:10px 4px;font-size:15px;min-height:44px;font-weight:600;color:var(--mute);cursor:pointer}
 .tabs button.on{background:var(--acc);color:var(--bg)}
 li.all{display:block;padding:12px 14px}
 li.all .info{display:block;width:100%;background:none;border:0;text-align:left;padding:0;cursor:pointer}
@@ -153,6 +153,18 @@ dialog h4{margin:16px 0 8px;font-size:15px}
 .bar{height:10px;background:var(--bg);border-radius:5px;overflow:hidden}.bar i{display:block;height:100%;background:var(--done);border-radius:5px}
 code{background:var(--card);padding:1px 5px;border-radius:5px;overflow-wrap:anywhere}
 button:focus-visible,input:focus-visible,select:focus-visible{outline:3px solid var(--acc);outline-offset:2px}
+.dnew{display:flex;align-items:center;justify-content:center;gap:8px;width:100%;border:0;border-radius:16px;background:var(--acc);color:var(--bg);font-weight:700;font-size:17px;min-height:56px;cursor:pointer;margin-bottom:12px}
+.dsearch{margin-bottom:8px}
+.dtags{display:flex;gap:6px;overflow-x:auto;padding-bottom:6px;margin-bottom:8px;scrollbar-width:none}.dtags .chip{flex:none;white-space:nowrap}
+.dday{font-size:14px;font-weight:700;color:var(--mute);margin:16px 4px 6px}
+.dent{display:block;width:100%;text-align:left;border:0;background:var(--card);border-radius:14px;padding:12px 14px;margin-bottom:6px;cursor:pointer;font:inherit;color:inherit}
+.dent .dt{font-size:13px;color:var(--mute);font-variant-numeric:tabular-nums}.dent .dx{display:block;white-space:pre-wrap;overflow:hidden;display:-webkit-box;-webkit-line-clamp:4;-webkit-box-orient:vertical}
+.tg{display:inline-block;font-size:12px;border-radius:10px;padding:1px 8px;margin:4px 4px 0 0;background:var(--bg);color:var(--mute)}
+.chip.addtag{border-style:dashed;color:var(--mute)}
+.vt{width:72px;height:72px;border-radius:10px;background:var(--bg);display:grid;place-items:center;font-size:13px;text-align:center;line-height:1.2}
+.dmedia{display:flex;flex-direction:column;gap:10px;margin-top:12px;max-height:60vh;overflow-y:auto}.dmedia img,.dmedia video{max-width:100%;border-radius:12px;display:block;margin:0 auto}
+.dtext{white-space:pre-wrap;font-size:16px;margin:8px 0}
+.remrow{display:flex;align-items:center;gap:10px;flex-wrap:wrap;font-size:14px;color:var(--mute);margin:18px 4px}.remrow input[type=time]{width:auto;min-height:40px;padding:6px 10px}.remrow .keep{margin:0}
 @media (prefers-reduced-motion:reduce){.chk,.toast{transition:none}}
 </style>
 </head>
@@ -194,7 +206,7 @@ button:focus-visible,input:focus-visible,select:focus-visible{outline:3px solid 
     <button class="icon" id="syncBtn" aria-label="Mit Notion abgleichen"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><path d="M20 12a8 8 0 0 1-14 5.3M4 12a8 8 0 0 1 14-5.3"/><path d="M18 3v4h-4M6 21v-4h4"/></svg></button>
     <button class="icon" id="settingsBtn" aria-label="Einstellungen"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><path d="M4 7h10M18 7h2M4 17h2M10 17h10"/><circle cx="16" cy="7" r="2"/><circle cx="8" cy="17" r="2"/></svg></button>
   </header>
-  <nav class="tabs" id="tabs"><button class="on" data-view="today">Heute</button><button data-view="shop">Einkauf</button><button data-view="all">Alle</button></nav>
+  <nav class="tabs" id="tabs"><button class="on" data-view="today">Heute</button><button data-view="diary">Tagebuch</button><button data-view="shop">Einkauf</button><button data-view="all">Alle</button></nav>
   <div class="warn" id="permWarn" hidden>Benachrichtigungen sind aus. Ohne sie gibt es keine Erinnerungen.<br><button class="btn" id="permBtn" type="button">Erlauben</button></div>
   <div id="todayView">
   <nav class="days" id="days" aria-label="Tag wählen"></nav>
@@ -212,6 +224,15 @@ button:focus-visible,input:focus-visible,select:focus-visible{outline:3px solid 
     <ul id="shopList" class="items"></ul>
     <button class="btn wide" id="shopDone" type="button" hidden>Fertig eingekauft – Abgehaktes ausblenden</button>
     <div id="freqBox" hidden><h2>Häufig gekauft</h2><div class="chips" id="freq"></div></div>
+  </div>
+  <div id="diaryView" hidden>
+    <button class="dnew" id="dNew" type="button">＋ Moment festhalten</button>
+    <input class="dsearch" id="dSearch" type="search" placeholder="Suchen …" autocomplete="off" enterkeyhint="search">
+    <div class="dtags" id="dFilter"></div>
+    <p class="sub" id="dMsg"></p>
+    <div id="dList"></div>
+    <button class="btn wide" id="dMore" type="button" hidden>Ältere laden</button>
+    <div class="remrow"><label class="keep"><input type="checkbox" id="dRemOn"> Abends erinnern um</label><input type="time" id="dRemTime"></div>
   </div>
   <div id="allView" hidden>
     <div id="occAllBox" hidden><h2 style="margin-top:0">Anlässe</h2><div id="occAll" class="occs"></div><h2>Gewohnheiten & Aufgaben</h2></div>
@@ -297,6 +318,31 @@ button:focus-visible,input:focus-visible,select:focus-visible{outline:3px solid 
   </form>
 </dialog>
 
+<dialog id="momentDlg">
+  <form id="mForm">
+    <h3 id="mTitle">Moment festhalten</h3>
+    <label for="mText">Was war?</label>
+    <textarea id="mText" rows="4" placeholder="Ein, zwei Sätze. Zum Sprechen: Mikrofon auf der Tastatur."></textarea>
+    <label>Tags</label>
+    <div class="chips" id="mTags"></div>
+    <div id="mNewTagBox" class="addrow2" hidden style="margin-top:8px"><input id="mNewTag" placeholder="Neuer Tag" autocomplete="off" maxlength="40"><button class="btn" id="mNewTagOk" type="button">Hinzufügen</button></div>
+    <label>Fotos & Clips</label>
+    <div class="photobox"><span id="mThumbs" class="thumbs"></span><button type="button" class="btn sm" id="mCam">📷 Foto</button><button type="button" class="btn sm" id="mClip">🎬 Clip</button><button type="button" class="btn sm" id="mGal">🖼 Galerie</button></div>
+    <p class="sub" id="mMediaNote"></p>
+    <label for="mWhen">Wann?</label>
+    <input id="mWhen" type="datetime-local">
+    <div class="btns"><button class="btn" id="mCancel" type="button">Abbrechen</button><button class="btn pri" id="mSave" type="submit">Speichern</button></div>
+  </form>
+</dialog>
+
+<dialog id="diaryDlg">
+  <p class="sub" id="vWhen"></p>
+  <div class="dtext" id="vText"></div>
+  <div id="vTags"></div>
+  <div class="dmedia" id="vMedia"></div>
+  <div class="btns"><button class="btn del" id="vDel" type="button">Löschen</button><button class="btn" id="vEdit" type="button">Bearbeiten</button><button class="btn pri" id="vClose" type="button">Schließen</button></div>
+</dialog>
+
 <dialog id="itemDlg">
   <form id="itemForm">
     <label for="iName">Was?</label>
@@ -315,6 +361,8 @@ button:focus-visible,input:focus-visible,select:focus-visible{outline:3px solid 
 </dialog>
 <input type="file" id="fileCam" accept="image/*" capture="environment" hidden>
 <input type="file" id="fileGal" accept="image/*" multiple hidden>
+<input type="file" id="fileClip" accept="video/*" capture="environment" hidden>
+<input type="file" id="fileMedia" accept="image/*,video/*" multiple hidden>
 
 <dialog id="routineDlg">
   <form id="routineForm">
