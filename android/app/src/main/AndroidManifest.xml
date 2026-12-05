@@ -43,6 +43,7 @@
     <!-- Android 11+: lets the app find the camera app for "Foto machen" -->
     <queries>
         <intent><action android:name="android.media.action.IMAGE_CAPTURE" /></intent>
+        <intent><action android:name="android.media.action.VIDEO_CAPTURE" /></intent>
     </queries>
 
     <!-- Permissions -->
