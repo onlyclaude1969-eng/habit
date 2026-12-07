@@ -11,7 +11,8 @@ export const DEFAULT_STORES = ['Supermarkt', 'Gemüseladen', 'Baumarkt', 'Freita
 export const DIARY_DB_TITLE = 'Tagebuch';
 export const DEFAULT_TAGS = [['Familie', 'pink'], ['Freunde', 'orange'], ['Arbeit', 'blue'], ['Gemeinde', 'purple'], ['Hof', 'green'], ['Natur', 'brown'], ['Unterwegs', 'yellow'], ['Gedanke', 'gray']];
 const IDEA_DB_TITLES = ['Notizen & Ideen', 'Ideen', 'Notizen'];
-const TASK_DB_TITLES = ['Alle Aufgaben', 'Aufgaben', 'Tasks'];
+const TASK_DB_TITLES = ['Alle Aufgaben', 'Meine Aufgaben', 'Aufgaben', 'Tasks'];
+const MY_TASKS_TITLE = 'Meine Aufgaben';
 const INBOX_DB_TITLE = 'Eingang';
 export const WEEKDAYS = ['Mo', 'Di', 'Mi', 'Do', 'Fr', 'Sa', 'So'];
 export const HINTS = ['Laut', 'Normal', 'Leise', 'Aus'];
@@ -236,14 +237,21 @@ export function makeClient(token) {
     removeItem: (id) => req('PATCH', `/pages/${id}`, { archived: true }),
 
     // ---- occasion items kept as tasks in "Alle Aufgaben" (property "Anlass") ----
-    async taskSetup() {
-      const dbId = await this.findDbByTitles(TASK_DB_TITLES); if (!dbId) return null;
+    async createMyTasks(habitDbId) {
+      if (!habitDbId) return null;
+      const made = await req('POST', '/databases', { parent: { type: 'page_id', page_id: await this.parentPageOf(habitDbId) }, title: rt(MY_TASKS_TITLE),
+        properties: { Aufgabe: { title: {} }, Erledigt: { checkbox: {} }, Frist: { date: {} }, Heute: { checkbox: {} }, Notiz: { rich_text: {} } } });
+      return made.id.replace(/-/g, '');
+    },
+    async taskSetup(habitDbId) {
+      const dbId = await this.findDbByTitles(TASK_DB_TITLES) || await this.createMyTasks(habitDbId); if (!dbId) return null;
       let db = await req('GET', `/databases/${dbId}`);
       const P = db.properties || {}, names = Object.keys(P);
       const title = names.find(n => P[n].type === 'title'); if (!title) return null;
       if (!P.Anlass) { db = await req('PATCH', `/databases/${dbId}`, { properties: { Anlass: { select: {} } } }); }
       else if (P.Anlass.type !== 'select') return null;
-      const spec = { db: dbId, title, status: null, check: null, keep: null, note: P.Notiz && P.Notiz.type === 'rich_text' ? 'Notiz' : null, photo: null };
+      const spec = { db: dbId, title, status: null, check: null, keep: null, note: P.Notiz && P.Notiz.type === 'rich_text' ? 'Notiz' : null, photo: null,
+        due: ['Due date', 'Frist', 'Fällig am'].find(n => P[n] && P[n].type === 'date') || null, today: P.Heute && P.Heute.type === 'checkbox' ? 'Heute' : null };
       try { const add = {}; if (!P.Foto) add.Foto = { files: {} }; if (!P.Fotos) add.Fotos = { number: {} }; if (Object.keys(add).length) await req('PATCH', `/databases/${dbId}`, { properties: add }); spec.photo = 'Foto'; spec.count = 'Fotos'; } catch (e) { if (e.code === 'offline') throw e; }
       if (P.Foto && P.Foto.type !== 'files') spec.photo = null;
       const st = names.find(n => P[n].type === 'status');
@@ -251,7 +259,7 @@ export function makeClient(token) {
         const s = P[st].status, byId = Object.fromEntries((s.options || []).map(o => [o.id, o.name]));
         const grp = g => { const x = (s.groups || []).find(y => y.name === g); return x && x.option_ids.length ? byId[x.option_ids[0]] : ''; };
         const done = grp('Complete'), open = grp('To-do') || ((s.options || [])[0] || {}).name;
-        if (done && open) spec.status = { name: st, done, open };
+        if (done && open) spec.status = { name: st, done, open, prog: grp('In progress') };
       }
       if (!spec.status) spec.check = ['Erledigt', 'Done', 'Fertig'].find(n => P[n] && P[n].type === 'checkbox') || null;
       if (!spec.status && !spec.check) return null;
@@ -273,7 +281,24 @@ export function makeClient(token) {
     createTaskItem: (spec, anlass, text, keep, note) => req('POST', '/pages', { parent: { database_id: spec.db }, properties: {
       [spec.title]: { title: rt(text) }, Anlass: { select: { name: anlass } }, ...(keep && spec.keep ? { [spec.keep]: { checkbox: true } } : {}),
       ...(note && spec.note ? { [spec.note]: { rich_text: rt(note) } } : {}) } }).then(p => p.id.replace(/-/g, '')),
-    editTaskItem: (spec, id, it) => req('PATCH', `/pages/${id}`, { properties: { [spec.title]: { title: rt(it.text) }, ...(spec.note ? { [spec.note]: { rich_text: rt(it.note || '') } } : {}) } }),
+    editTaskItem: (spec, id, it) => req('PATCH', `/pages/${id}`, { properties: { [spec.title]: { title: rt(it.text) }, ...(spec.note ? { [spec.note]: { rich_text: rt(it.note || '') } } : {}),
+      ...(spec.due && it.due !== undefined ? { [spec.due]: { date: it.due ? { start: it.due } : null } } : {}) } }),
+    // private tasks ("Nur ich"): open, not a routine, not tied to an occasion
+    async myTasks(spec) {
+      const notDone = spec.status ? { property: spec.status.name, status: { does_not_equal: spec.status.done } } : { property: spec.check, checkbox: { equals: false } };
+      const and = [notDone, { property: 'Anlass', select: { is_empty: true } }];
+      if (spec.keep) and.push({ property: spec.keep, checkbox: { equals: false } });
+      const pages = await queryAll(spec.db, { filter: { and } });
+      return pages.filter(p => !p.archived && !p.in_trash).map(p => {
+        const Q = p.properties || {};
+        return { id: p.id.replace(/-/g, ''), text: txt(Q[spec.title] && Q[spec.title].title),
+          due: spec.due ? (((Q[spec.due] || {}).date || {}).start || '').slice(0, 10) : '', today: spec.today ? !!(Q[spec.today] || {}).checkbox : false,
+          prog: !!(spec.status && spec.status.prog && ((Q[spec.status.name] || {}).status || {}).name === spec.status.prog),
+          note: spec.note ? txt((Q[spec.note] || {}).rich_text) : '', photo: spec.photo ? photoOf(Q[spec.photo]) : null, nPhotos: spec.count ? (Q[spec.count] || {}).number || 0 : 0 };
+      }).filter(t => t.text);
+    },
+    createMyTask: (spec, text, note, due) => req('POST', '/pages', { parent: { database_id: spec.db }, properties: {
+      [spec.title]: { title: rt(text) }, ...(note && spec.note ? { [spec.note]: { rich_text: rt(note) } } : {}), ...(due && spec.due ? { [spec.due]: { date: { start: due } } } : {}) } }).then(p => p.id.replace(/-/g, '')),
     setTaskItem: (spec, id, done) => req('PATCH', `/pages/${id}`, { properties: spec.status
       ? { [spec.status.name]: { status: { name: done ? spec.status.done : spec.status.open } } } : { [spec.check]: { checkbox: !!done } } }),
     setTaskAnlass: (id, anlass) => req('PATCH', `/pages/${id}`, { properties: { Anlass: { select: { name: anlass } } } }),
@@ -362,18 +387,19 @@ export function makeClient(token) {
         const P = p.properties || {};
         return { id: p.id.replace(/-/g, ''), name: txt(P.Artikel && P.Artikel.title), store: (P.Laden && P.Laden.select && P.Laden.select.name) || '',
           bought: !!(P.Gekauft && P.Gekauft.checkbox), boughtAt: (P['Gekauft am'] && P['Gekauft am'].date && P['Gekauft am'].date.start || '').slice(0, 10),
-          count: (P.Anzahl && P.Anzahl.number) || 0, note: txt(P.Notiz && P.Notiz.rich_text), photo: photoOf(P.Foto), nPhotos: (P.Fotos && P.Fotos.number) || 0 };
+          count: (P.Anzahl && P.Anzahl.number) || 0, note: txt(P.Notiz && P.Notiz.rich_text), photo: photoOf(P.Foto), nPhotos: (P.Fotos && P.Fotos.number) || 0, art: (P.Art && P.Art.select && P.Art.select.name) || '' };
       }).filter(i => i.name);
       return { items, stores: opts };
     },
-    addShop: (dbId, name, store, note) => req('POST', '/pages', { parent: { database_id: dbId }, properties: {
-      Artikel: { title: rt(name) }, Laden: { select: { name: store } }, Gekauft: { checkbox: false }, Anzahl: { number: 0 }, ...(note ? { Notiz: { rich_text: rt(note) } } : {}) } }).then(p => p.id.replace(/-/g, '')),
+    addShop: (dbId, name, store, note, art) => req('POST', '/pages', { parent: { database_id: dbId }, properties: {
+      Artikel: { title: rt(name) }, Laden: { select: { name: store } }, Gekauft: { checkbox: false }, Anzahl: { number: 0 }, ...(note ? { Notiz: { rich_text: rt(note) } } : {}), ...(art ? { Art: { select: { name: art } } } : {}) } }).then(p => p.id.replace(/-/g, '')),
     setShop: (id, it) => req('PATCH', `/pages/${id}`, { properties: { Gekauft: { checkbox: !!it.bought },
       'Gekauft am': { date: it.boughtAt ? { start: it.boughtAt } : null }, Anzahl: { number: it.count || 0 }, ...(it.store ? { Laden: { select: { name: it.store } } } : {}) } }),
     removeShop: (id) => req('PATCH', `/pages/${id}`, { archived: true }),
-    editShop: (id, it) => req('PATCH', `/pages/${id}`, { properties: { Artikel: { title: rt(it.name) }, Notiz: { rich_text: rt(it.note || '') }, ...(it.store ? { Laden: { select: { name: it.store } } } : {}) } }),
+    editShop: (id, it) => req('PATCH', `/pages/${id}`, { properties: { Artikel: { title: rt(it.name) }, Notiz: { rich_text: rt(it.note || '') }, ...(it.store ? { Laden: { select: { name: it.store } } } : {}), ...(it.art ? { Art: { select: { name: it.art } } } : {}) } }),
 
     // ---- notes & photos ----
+    async dbPropNames(dbId) { return Object.keys((await req('GET', `/databases/${dbId}`)).properties || {}); },
     async ensureProps(dbId, want) {
       const P = (await req('GET', `/databases/${dbId}`)).properties || {};
       const missing = Object.fromEntries(Object.entries(want).filter(([k]) => !P[k]));
@@ -456,7 +482,7 @@ export function makeClient(token) {
 
     // ---- quick capture: idea / task ----
     async findInbox(habitDbId) {
-      let ideas = await this.findDbByTitles(IDEA_DB_TITLES), tasks = await this.findDbByTitles(TASK_DB_TITLES);
+      let ideas = await this.findDbByTitles(IDEA_DB_TITLES), tasks = await this.findDbByTitles(TASK_DB_TITLES) || await this.createMyTasks(habitDbId).catch(() => null);
       if (!ideas || !tasks) {
         let inbox = await this.findDbByTitles([INBOX_DB_TITLE]);
         if (!inbox && habitDbId) {

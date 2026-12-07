@@ -28,7 +28,8 @@ let shop = { items: [], stores: [] }, shopStore = '__all', shopHidden = new Set(
 let migrateLocal = false, longPressed = false, entryHid = '', entryDate = '';
 let habits = [], log = {}, queue = {}, slots = {}, history = {}, histAt = 0, view = 'today', items = [];
 let taskSpec = null, taskChecked = false, keepDone = {};
-let shopPropsOk = false, itemEdit = null;
+let shopPropsOk = false, shopArtOk = false, itemEdit = null;
+let mine = [], mineAll = false, capWho = 'mine';
 let routines = [], routineSpec = null, routineChecked = false, routineOpen = null;
 let sel = todayIso(), notion = null, syncing = false, lastSync = 0, schemaOk = false;
 const CHANNELS = { Laut: { id: 'h_laut', name: 'Laut (Ton + Pop-up)', importance: 5 }, Normal: { id: 'h_normal', name: 'Normal (Ton)', importance: 3 }, Leise: { id: 'h_still', name: 'Leise (ohne Ton, auch auf dem Sperrbildschirm)', importance: 3, sound: 'silence.wav' } };
@@ -173,43 +174,54 @@ async function loadHistory(force) {
 
 function setView(v) {
   view = v;
-  $('todayView').hidden = v !== 'today'; $('allView').hidden = v !== 'all'; $('shopView').hidden = v !== 'shop'; $('diaryView').hidden = v !== 'diary';
+  $('todayView').hidden = v !== 'today'; $('allView').hidden = v !== 'all'; $('shopView').hidden = v !== 'shop'; $('diaryView').hidden = v !== 'diary'; $('tasksView').hidden = v !== 'tasks';
   for (const b of $('tabs').children) b.classList.toggle('on', b.dataset.view === v);
-  if (v === 'all') loadHistory(); else if (v === 'shop') { render(); syncShop(); } else if (v === 'diary') { render(); syncDiary(); } else render();
+  if (v === 'all') loadHistory(); else if (v === 'shop') { render(); syncShop(); } else if (v === 'tasks') { render(); syncShop(true); syncMine(true); } else if (v === 'diary') { render(); syncDiary(); } else render();
 }
 
 // ---------- shopping list (shared via its own Notion key if set) ----------
-const STORE_ICONS = { Supermarkt: '🛒', 'Gemüseladen': '🥬', Baumarkt: '🔧', Freitagsmarkt: '🧺', 'Aus dem Ausland': '✈️', Apotheke: '💊' };
+const STORE_ICONS = { Supermarkt: '🛒', 'Gemüseladen': '🥬', Baumarkt: '🔧', Freitagsmarkt: '🧺', 'Aus dem Ausland': '✈️', Apotheke: '💊', Haushalt: '🏠', Handwerker: '🧰', Werkstatt: '🚗', Unterwegs: '🚶' };
+// The shared list holds two kinds: things to buy and errands ("Erledigen"). Old entries without "Art" count as errands when filed under an errand place.
+const ERRAND_PLACES = ['Haushalt', 'Handwerker', 'Werkstatt', 'Unterwegs'];
+const isErrand = i => i.art ? i.art === 'Erledigen' : ERRAND_PLACES.includes(i.store);
+const isBuy = i => !isErrand(i);
+function placesList() { const set = [...ERRAND_PLACES]; for (const i of shop.items) if (isErrand(i) && i.store && !set.includes(i.store)) set.push(i.store); return set; }
+const sharedKind = k => k === 'shop' || k === 'errand';
+const hasShared = () => !!(shopClient() && cfg.shopDb);
 const storeIcon = n => STORE_ICONS[n] || '🏪';
 const shopClient = () => cfg.shopToken ? makeClient(cfg.shopToken) : notion;
 function storesList() {
   const set = [...(shop.stores.length ? shop.stores : DEFAULT_STORES)];
-  for (const i of shop.items) if (i.store && !set.includes(i.store)) set.push(i.store);
+  for (const i of shop.items) if (isBuy(i) && i.store && !set.includes(i.store)) set.push(i.store);
   for (const x of (cfg.extraStores || [])) if (!set.includes(x)) set.push(x);
-  return set;
+  return set.filter(st => !ERRAND_PLACES.includes(st));
 }
 async function syncShop(quiet) {
   const c = shopClient(); if (!c || shopSyncing) return; shopSyncing = true;
   try {
     if (!cfg.shopDb) { cfg.shopDb = await c.ensureShopDb(cfg.habitDb, !cfg.shopToken); await save('cfg', cfg); }
     if (!cfg.shopDb) { $('shopMsg').textContent = 'Keine Einkaufsliste gefunden. Prüfe den Schlüssel in den Einstellungen.'; return; }
-    if (!shopPropsOk && c.ensureProps) { try { await c.ensureProps(cfg.shopDb, { Notiz: { rich_text: {} }, Foto: { files: {} }, Fotos: { number: {} } }); } catch (e) { if (e.code === 'offline') throw e; } shopPropsOk = true; }
+    if (!shopPropsOk && c.ensureProps) {
+      try { await c.ensureProps(cfg.shopDb, { Notiz: { rich_text: {} }, Foto: { files: {} }, Fotos: { number: {} }, Art: { select: { options: [{ name: 'Einkaufen', color: 'green' }, { name: 'Erledigen', color: 'blue' }] } } }); } catch (e) { if (e.code === 'offline') throw e; }
+      try { shopArtOk = (await c.dbPropNames(cfg.shopDb)).includes('Art'); } catch (e) { if (e.code === 'offline') throw e; }
+      shopPropsOk = true; }
     shop = await c.shop(cfg.shopDb); await save('shop', shop); $('shopMsg').textContent = '';
-    if (view === 'shop') render();
+    if (view === 'shop' || view === 'tasks') render();
   } catch (e) { if (!quiet) toast('Einkaufsliste: ' + (e.code === 'offline' ? 'offline' : e.message), e.code !== 'offline'); }
   finally { shopSyncing = false; }
 }
 function renderShop() {
+  const buyItems = shop.items.filter(isBuy);
   $('title').textContent = 'Einkauf'; $('ring').hidden = true;
   const stores = storesList(); if (shopStore !== ALL && !stores.includes(shopStore)) shopStore = ALL;
-  const openN = st => shop.items.filter(i => i.store === st && !i.bought).length;
-  $('sub').textContent = shop.items.filter(i => !i.bought).length + ' auf der Liste' + (cfg.shopToken ? ' · gemeinsam' : '');
-  const allOpen = shop.items.filter(i => !i.bought).length;
+  const openN = st => buyItems.filter(i => i.store === st && !i.bought).length;
+  $('sub').textContent = buyItems.filter(i => !i.bought).length + ' auf der Liste' + (cfg.shopToken ? ' · gemeinsam' : '');
+  const allOpen = buyItems.filter(i => !i.bought).length;
   $('stores').innerHTML = `<button class="store${shopStore === ALL ? ' on' : ''}" data-store="${ALL}">Alle${allOpen ? ` <b>${allOpen}</b>` : ''}</button>` + stores.map(st => `<button class="store${st === shopStore ? ' on' : ''}" data-store="${esc(st)}"><span>${storeIcon(st)}</span> ${esc(st)}${openN(st) ? ` <b>${openN(st)}</b>` : ''}</button>`).join('') + '<button class="store add" id="addStore" type="button">+ Laden</button>';
   const today = todayIso();
   const inStore = i => shopStore === ALL || i.store === shopStore;
-  const open = shop.items.filter(i => inStore(i) && !i.bought).sort((a, b) => a.name.localeCompare(b.name));
-  const done = shop.items.filter(i => inStore(i) && i.bought && i.boughtAt === today && !shopHidden.has(i.id));
+  const open = buyItems.filter(i => inStore(i) && !i.bought).sort((a, b) => a.name.localeCompare(b.name));
+  const done = buyItems.filter(i => inStore(i) && i.bought && i.boughtAt === today && !shopHidden.has(i.id));
   $('shopText').placeholder = shopStore === ALL ? 'Artikel hinzufügen … (Laden wählen)' : 'Artikel für ' + shopStore + ' …';
   const row = i => `<li class="it${i.bought ? ' ok' : ''}">`;
   if (shopStore === ALL) {
@@ -219,7 +231,7 @@ function renderShop() {
   $('shopList').innerHTML = open.concat(done).map(i => `<li class="it${i.bought ? ' ok' : ''}"><button class="chk sm" data-shop="${i.id}" aria-label="${esc(i.name)} ${i.bought ? 'zurück auf die Liste' : 'gekauft'}"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12.5l4.5 4.5L19 7.5"/></svg></button><button type="button" class="nm" data-smove="${i.id}">${shopLabel(i)}</button>${photoCount(i) ? `<button type="button" class="ph" data-sphoto="${i.id}" aria-label="Fotos ansehen">📷${photoCount(i) > 1 ? '<small>' + photoCount(i) + '</small>' : ''}</button>` : ''}<button class="x" data-sdel="${i.id}" aria-label="löschen">×</button></li>`).join('') || '<li class="empty">Nichts auf der Liste.</li>';
   $('shopDone').hidden = !done.length;
   renderSugg();
-  const freq = shop.items.filter(i => inStore(i) && i.bought && i.count > 0 && (i.boughtAt !== today || shopHidden.has(i.id))).sort((a, b) => b.count - a.count).slice(0, 16);
+  const freq = buyItems.filter(i => inStore(i) && i.bought && i.count > 0 && (i.boughtAt !== today || shopHidden.has(i.id))).sort((a, b) => b.count - a.count).slice(0, 16);
   $('freq').innerHTML = freq.map(i => `<button class="chip" data-again="${i.id}">+ ${esc(i.name)}</button>`).join('');
   $('freqBox').hidden = !freq.length;
 }
@@ -234,13 +246,13 @@ function renderSugg() {
     ? `<button type="button" class="sugg" data-again="${i.id}">+ ${esc(i.name)} <small>${storeIcon(i.store)} ${esc(i.store)} · wieder auf die Liste</small></button>`
     : `<div class="sugg have">✓ ${esc(i.name)} <small>steht schon bei ${storeIcon(i.store)} ${esc(i.store)}</small></div>`).join('');
 }
-async function addShopItem(name, store, note) {
+async function addShopItem(name, store, note, art) {
   name = name.trim(); if (!name) return ''; const c = shopClient(); if (!c || !cfg.shopDb) { toast('Einkaufsliste noch nicht bereit', true); return ''; }
   const ex = shop.items.find(i => i.store === store && i.name.toLowerCase() === name.toLowerCase());
   if (ex) { if (ex.bought) { ex.bought = false; shopHidden.delete(ex.id); render(); try { await c.setShop(ex.id, ex); } catch (e) { toast(e.message, true); } } else toast('Steht schon drauf'); return ex.id; }
-  const tmp = { id: 'tmp' + Date.now(), name, store, bought: false, boughtAt: '', count: 0, note: note || '', photo: null };
+  const tmp = { id: 'tmp' + Date.now(), name, store, bought: false, boughtAt: '', count: 0, note: note || '', photo: null, art: art || '' };
   shop.items.push(tmp); render();
-  try { tmp.id = await c.addShop(cfg.shopDb, name, store, note); await save('shop', shop); render(); return tmp.id; }
+  try { tmp.id = await c.addShop(cfg.shopDb, name, store, note, shopArtOk ? art : ''); await save('shop', shop); render(); return tmp.id; }
   catch (e) { shop.items = shop.items.filter(i => i !== tmp); render(); toast('Konnte nicht speichern: ' + e.message, true); return ''; }
 }
 let moveId = null;
@@ -268,10 +280,68 @@ async function deleteShop(id) {
   try { await shopClient().removeShop(id); await save('shop', shop); } catch (e) { shop.items.push(i); render(); toast(e.message, true); }
 }
 
+// ---------- Aufgaben tab: 👥 shared errands + 🔒 own tasks ----------
+const CHK = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12.5l4.5 4.5L19 7.5"/></svg>';
+async function syncMine(quiet) {
+  if (notion.local || !taskSpec) return;
+  try { const keep = mine.filter(t => t.doneNow); mine = (await notion.myTasks(taskSpec)).concat(keep.filter(k => !mine.some(m => m.id === k.id && !m.doneNow))); await save('mine', mine); if (view === 'tasks') render(); }
+  catch (e) { if (e.code === 'offline') throw e; if (!quiet) toast('Aufgaben: ' + e.message, true); }
+}
+function renderTasks() {
+  $('title').textContent = 'Aufgaben'; $('ring').hidden = true;
+  const today = todayIso(), soon = addDays(today, 7);
+  const errs = shop.items.filter(isErrand), open = errs.filter(i => !i.bought), done = errs.filter(i => i.bought && i.boughtAt === today && !shopHidden.has(i.id));
+  const places = placesList(), all = open.concat(done);
+  $('sharedBox').hidden = !hasShared();
+  $('sharedList').innerHTML = places.map(pl => ({ pl, list: all.filter(i => i.store === pl) })).filter(g => g.list.length)
+    .map(g => `<li class="ghead">${storeIcon(g.pl)} ${esc(g.pl)}</li>` + g.list.map(i => `<li class="it${i.bought ? ' ok' : ''}">` + itemInner(i)).join('')).join('')
+    || '<li class="empty">Nichts zu erledigen.</li>';
+  const focus = t => t.today || t.prog || (t.due && t.due <= soon) || t.doneNow;
+  const list = mine.filter(t => mineAll || focus(t)).sort((a, b) => (a.due || '9').localeCompare(b.due || '9') || a.text.localeCompare(b.text));
+  $('mineBox').hidden = notion.local || !taskSpec;
+  $('mineList').innerHTML = list.map(t => {
+    const late = t.due && t.due < today && !t.doneNow;
+    const meta = [t.today ? '⭐ Heute' : '', t.prog ? '▶ Dran' : '', t.due ? (late ? 'überfällig seit ' : 'Frist ') + fmtDate(t.due) : ''].filter(Boolean).join(' · ');
+    return `<li class="it${t.doneNow ? ' ok' : ''}"><button class="chk sm" data-mine="${t.id}" aria-label="${esc(t.text)} erledigt">${CHK}</button><button type="button" class="nm" data-medit="${t.id}">${esc(t.text)}${meta ? `<small class="nt${late ? ' late' : ''}">${meta}</small>` : ''}${t.note ? `<small class="nt">${esc(t.note)}</small>` : ''}</button>${photoCount(t) ? `<button type="button" class="ph" data-mphoto="${t.id}" aria-label="Fotos ansehen">📷${photoCount(t) > 1 ? '<small>' + photoCount(t) + '</small>' : ''}</button>` : '<span></span>'}<span></span></li>`;
+  }).join('') || `<li class="empty">${mineAll ? 'Keine offenen Aufgaben.' : 'Nichts mit Frist (7 Tage), „Heute“ oder „Dran“.'}</li>`;
+  $('mineAll').hidden = !mine.length || (!mineAll && mine.length === list.length);
+  $('mineAll').textContent = mineAll ? 'Nur Wichtiges zeigen' : 'Alle offenen zeigen (' + mine.filter(t => !t.doneNow).length + ')';
+  $('sub').textContent = (hasShared() ? open.length + ' gemeinsam' : '') + (taskSpec && !notion.local ? (hasShared() ? ' · ' : '') + mine.filter(t => !t.doneNow).length + ' nur ich' : '');
+}
+async function toggleMine(id) {
+  const t = mine.find(x => x.id === id); if (!t) return;
+  t.doneNow = !t.doneNow; render();
+  try { await notion.setTaskItem(taskSpec, id, t.doneNow); await save('mine', mine); } catch (e) { t.doneNow = !t.doneNow; render(); toast(e.message, true); }
+}
+async function moveTask(kind, id) {   // 🔒 -> 👥 or 👥 -> 🔒
+  const it = findItem(kind, id); if (!it) return;
+  if (photoCount(it) && !confirm('Die Fotos bleiben dabei nicht erhalten. Trotzdem verschieben?')) return;
+  $('itemDlg').close();
+  try {
+    if (kind === 'mine') {
+      const name = $('iName').value.trim() || it.text, note = $('iNote').value.trim();
+      const nid = await shopClient().addShop(cfg.shopDb, name, 'Haushalt', note, shopArtOk ? 'Erledigen' : '');
+      await notion.removeItem(id); mine = mine.filter(x => x !== it);
+      shop.items.push({ id: nid, name, store: 'Haushalt', bought: false, boughtAt: '', count: 0, note, photo: null, nPhotos: 0, art: 'Erledigen' });
+      await save('mine', mine); await save('shop', shop); render(); toast('👥 Jetzt gemeinsam (unter Haushalt – antippen, um den Ort zu ändern)');
+    } else {
+      const name = $('iName').value.trim() || it.name, note = $('iNote').value.trim();
+      const nid = await notion.createMyTask(taskSpec, name, note, '');
+      await shopClient().removeShop(id); shop.items = shop.items.filter(x => x !== it);
+      mine.push({ id: nid, text: name, due: '', today: false, prog: false, note, photo: null, nPhotos: 0 });
+      await save('mine', mine); await save('shop', shop); mineAll = true; render(); toast('🔒 Jetzt nur bei dir');
+    }
+  } catch (e) { toast('Nicht verschoben: ' + e.message, true); }
+}
+
 // ---------- quick capture: idea / task / shopping / occasion ----------
 function capUI() {
   for (const b of $('cKinds').children) b.classList.toggle('on', b.dataset.cap === capKind);
-  $('cAnlass').hidden = capKind !== 'anlass'; $('cKeepBox').hidden = capKind !== 'anlass'; $('cShop').hidden = capKind !== 'shop'; $('cDueBox').hidden = capKind !== 'task';
+  const both = capKind === 'task' && hasShared() && !notion.local, shared = capKind === 'task' && (capWho === 'shared' || notion.local) && hasShared();
+  $('cWho').hidden = !both; for (const b of $('cWho').children) b.classList.toggle('on', b.dataset.who === (shared ? 'shared' : 'mine'));
+  $('cPlacesBox').hidden = !shared;
+  if (shared && !$('cPlaces').children.length) $('cPlaces').innerHTML = placesList().map((pl, n) => `<button type="button" class="chip${n === 0 ? ' on' : ''}" data-place="${esc(pl)}">${storeIcon(pl)} ${esc(pl)}</button>`).join('');
+  $('cAnlass').hidden = capKind !== 'anlass'; $('cKeepBox').hidden = capKind !== 'anlass'; $('cShop').hidden = capKind !== 'shop'; $('cDueBox').hidden = capKind !== 'task' || shared;
   $('cText').placeholder = { idea: 'Gedanke, Link …', task: 'Was ist zu tun?', anlass: 'z. B. Geld zurückgeben', shop: 'z. B. Tomaten' }[capKind];
   $('cSave').textContent = { idea: 'Idee speichern', task: 'Aufgabe speichern', anlass: 'Merken', shop: 'Auf die Liste' }[capKind];
   $('cHint').hidden = !(capKind === 'shop' || capKind === 'anlass'); capPhotoUI();
@@ -284,7 +354,11 @@ async function saveCapture(e) {
   if (capKind === 'anlass') { const b = $('cWhich').querySelector('.on'); if (!b) { toast('Erst einen Anlass anlegen', true); return; } listAid = b.dataset.aid; $('capture').close();
     const id = await addItem(b.dataset.aid, first.trim(), $('cKeep').checked, note); if (id && photos.length) await addPhotos('anlass', id, photos); return; }
   if (capKind === 'shop') { const b = $('cStores').querySelector('.on'); $('capture').close(); const st = b ? b.dataset.store : storesList()[0];
-    const id = await addShopItem(first.trim(), st, note); toast('Auf der Liste: ' + st); if (id && photos.length) await addPhotos('shop', id, photos); return; }
+    const id = await addShopItem(first.trim(), st, note, 'Einkaufen'); toast('Auf der Liste: ' + st); if (id && photos.length) await addPhotos('shop', id, photos); return; }
+  if (capKind === 'task' && !$('cWho').hidden ? capWho === 'shared' : (capKind === 'task' && notion.local && hasShared())) {
+    const b = $('cPlaces').querySelector('.on'), pl = b ? b.dataset.place : 'Haushalt'; $('capture').close(); cfg.lastWho = 'shared'; save('cfg', cfg);
+    const id = await addShopItem(first.trim(), pl, note, 'Erledigen'); toast('👥 Gemeinsam: ' + pl); if (id && photos.length) await addPhotos('errand', id, photos); return; }
+  if (capKind === 'task') { cfg.lastWho = 'mine'; save('cfg', cfg); }
   $('capture').close();
   try {
     if (!inboxIds || inboxIds.fallback) { inboxIds = await notion.findInbox(cfg.habitDb); }
@@ -293,7 +367,7 @@ async function saveCapture(e) {
       try { for (const bl of photos) await notion.addPhotoBlock(pg.id, await notion.uploadPhoto(bl, 'foto-' + todayIso() + '.jpg')); }
       catch (err) { toast('Gespeichert, aber Foto nicht: ' + err.message, true); return; }
     }
-    toast(capKind === 'task' ? 'Aufgabe gespeichert' : 'Idee gespeichert');
+    toast(capKind === 'task' ? '🔒 Aufgabe gespeichert' : 'Idee gespeichert'); if (capKind === 'task') syncMine(true);
   } catch (err) {
     toast((err.status === 404 || err.code === 'object_not_found') ? 'Kein Zugriff auf die Ziel-Datenbank – in Notion für die Verbindung freigeben' : 'Nicht gespeichert: ' + err.message, true);
     $('cText').value = text; $('capture').showModal();
@@ -304,6 +378,7 @@ async function saveCapture(e) {
 function render() {
   if (view === 'all') { renderAll(); return; }
   if (view === 'shop') { renderShop(); return; }
+  if (view === 'tasks') { renderTasks(); return; }
   if (view === 'diary') { renderDiary(); return; }
   $('ring').hidden = false;
   const today = todayIso(), dd = new Date(sel + 'T12:00:00');
@@ -377,6 +452,7 @@ async function sync(quiet) {
     habits = hs;
     try { await syncItems(); } catch (e) { if (e.code === 'offline') throw e; console.warn('Anlass-Liste', e); }
     try { await syncRoutines(); } catch (e) { if (e.code === 'offline') throw e; console.warn('Routinen', e); }
+    try { await syncMine(true); } catch (e) { if (e.code === 'offline') throw e; console.warn('Aufgaben', e); }
     for (const k of Object.keys(queue)) { lg[k] = { ...asEntry(queue[k]), id: (lg[k] && lg[k].id) || (log[k] && log[k].id) || '' }; }
     log = lg; lastSync = Date.now();
     if (diaryOk()) { try { await syncDiary(true); } catch (e) { } }
@@ -545,7 +621,7 @@ function renderList() {
 const anlassName = aid => (habits.find(h => h.id === aid) || {}).name || '';
 const anlassId = n => (habits.find(h => h.art === 'Anlass' && h.name.trim().toLowerCase() === String(n).trim().toLowerCase()) || {}).id || '';
 async function syncItems() {
-  if (!notion.local && !taskChecked) { taskSpec = await notion.taskSetup().catch(e => { if (e.code === 'offline') throw e; return null; }); taskChecked = true; }
+  if (!notion.local && !taskChecked) { taskSpec = await notion.taskSetup(cfg.habitDb).catch(e => { if (e.code === 'offline') throw e; return null; }); taskChecked = true; }
   if (!taskSpec) {
     if (!cfg.listDb) { cfg.listDb = await notion.ensureListDb(cfg.habitDb); await save('cfg', cfg); }
     items = await notion.listItems(cfg.listDb); return;
@@ -636,10 +712,12 @@ async function addItem(aid, text, keep, note) {
 }
 
 // ---------- notes & photos on shopping / occasion items ----------
-const canPhoto = kind => kind === 'shop' ? !!(shopClient() && shopClient().uploadPhoto) : !!(taskSpec && taskSpec.count && !notion.local);
+const canPhoto = kind => sharedKind(kind) ? !!(shopClient() && shopClient().uploadPhoto) : !!(taskSpec && taskSpec.count && !notion.local);
 const photoCount = i => (i.nPhotos || 0) + (i.photo ? 1 : 0);
-const photoClient = kind => kind === 'shop' ? shopClient() : notion;
-const findItem = (kind, id) => kind === 'shop' ? shop.items.find(x => x.id === id) : items.find(x => x.id === id);
+const photoClient = kind => sharedKind(kind) ? shopClient() : notion;
+const findItem = (kind, id) => (sharedKind(kind) ? shop.items : kind === 'mine' ? mine : items).find(x => x.id === id);
+const countProp = kind => sharedKind(kind) ? 'Fotos' : taskSpec.count;
+const persistKind = kind => sharedKind(kind) ? save('shop', shop) : kind === 'mine' ? save('mine', mine) : persist();
 async function shrinkPhoto(file) {
   const bmp = await createImageBitmap(file), k = Math.min(1, 1600 / Math.max(bmp.width, bmp.height));
   const c = document.createElement('canvas'); c.width = Math.round(bmp.width * k); c.height = Math.round(bmp.height * k);
@@ -665,8 +743,8 @@ async function addPhotos(kind, id, blobs) {
   } catch (err) { toast((n ? n + ' gespeichert, Rest nicht: ' : 'Foto nicht gespeichert: ') + err.message, true); }
   if (!n) return;
   if (it) it.nPhotos = (it.nPhotos || 0) + n;
-  try { await c.setCount(id, kind === 'shop' ? 'Fotos' : taskSpec.count, it ? it.nPhotos : n); } catch (e) { }
-  if (kind === 'shop') await save('shop', shop); else await persist();
+  try { await c.setCount(id, countProp(kind), it ? it.nPhotos : n); } catch (e) { }
+  await persistKind(kind);
   render(); if ($('listDlg').open) renderList(); if (n === blobs.length) toast(n === 1 ? 'Foto gespeichert' : n + ' Fotos gespeichert');
 }
 async function loadPhotos(kind, it) {
@@ -686,9 +764,12 @@ function openItemEdit(kind, id) {
   if (!it || id.startsWith('tmp')) return;
   if (kind === 'anlass' && !taskSpec) return;   // old Anlass-Liste: no notes/photos
   itemEdit = { kind, id, have: [], add: [], drop: new Set(), loading: false };
-  $('iName').value = kind === 'shop' ? it.name : it.text; $('iNote').value = it.note || '';
-  $('iStoreBox').hidden = kind !== 'shop';
-  if (kind === 'shop') $('iStores').innerHTML = storesList().map(st => `<button type="button" class="chip${st === it.store ? ' on' : ''}" data-store="${esc(st)}">${storeIcon(st)} ${esc(st)}</button>`).join('');
+  $('iName').value = sharedKind(kind) ? it.name : it.text; $('iNote').value = it.note || '';
+  $('iStoreBox').hidden = !sharedKind(kind); $('iStoreLbl').textContent = kind === 'errand' ? 'Wo?' : 'Laden';
+  $('iDueBox').hidden = !(kind === 'mine' && taskSpec && taskSpec.due); $('iDue').value = kind === 'mine' ? it.due || '' : '';
+  $('iMove').hidden = !((kind === 'mine' && hasShared()) || (kind === 'errand' && taskSpec && !notion.local));
+  $('iMove').textContent = kind === 'mine' ? '👥 Gemeinsam machen' : '🔒 Nur für mich';
+  if (sharedKind(kind)) $('iStores').innerHTML = (kind === 'errand' ? placesList() : storesList()).map(st => `<button type="button" class="chip${st === it.store ? ' on' : ''}" data-store="${esc(st)}">${storeIcon(st)} ${esc(st)}</button>`).join('');
   $('iPhotoBox').hidden = !canPhoto(kind); itemPhotoUI();
   $('itemDlg').showModal();
   if (canPhoto(kind) && photoCount(it)) {
@@ -710,17 +791,18 @@ async function saveItemEdit(e) {
   $('itemDlg').close();
   const i = findItem(ed.kind, ed.id); if (!i) return;
   const c = photoClient(ed.kind), old = { ...i };
-  if (ed.kind === 'shop') { const b = $('iStores').querySelector('.on'); Object.assign(i, { name, note, store: b ? b.dataset.store : i.store }); }
+  if (sharedKind(ed.kind)) { const b = $('iStores').querySelector('.on'); Object.assign(i, { name, note, store: b ? b.dataset.store : i.store, art: shopArtOk ? (ed.kind === 'errand' ? 'Erledigen' : 'Einkaufen') : i.art }); }
+  else if (ed.kind === 'mine') Object.assign(i, { text: name, note, due: taskSpec.due ? $('iDue').value : i.due });
   else Object.assign(i, { text: name, note });
   render(); if ($('listDlg').open) renderList();
   try {
-    if (ed.kind === 'shop') await c.editShop(i.id, i); else await c.editTaskItem(taskSpec, i.id, i);
+    if (sharedKind(ed.kind)) await c.editShop(i.id, i); else await c.editTaskItem(taskSpec, i.id, ed.kind === 'mine' ? i : { text: i.text, note: i.note });
     let removed = 0;
     for (const n of ed.drop) { const p = ed.have[n]; if (!p) continue;
-      if (p.legacy) { await c.setPhoto(i.id, ed.kind === 'shop' ? 'Foto' : taskSpec.photo, null); i.photo = null; }
+      if (p.legacy) { await c.setPhoto(i.id, sharedKind(ed.kind) ? 'Foto' : taskSpec.photo, null); i.photo = null; }
       else { await c.removeBlock(p.block); removed++; } }
-    if (removed) { i.nPhotos = Math.max(0, (i.nPhotos || 0) - removed); await c.setCount(i.id, ed.kind === 'shop' ? 'Fotos' : taskSpec.count, i.nPhotos); }
-    if (ed.kind === 'shop') await save('shop', shop); else await persist();
+    if (removed) { i.nPhotos = Math.max(0, (i.nPhotos || 0) - removed); await c.setCount(i.id, countProp(ed.kind), i.nPhotos); }
+    await persistKind(ed.kind);
     render(); if ($('listDlg').open) renderList();
   } catch (err) { Object.assign(i, old); render(); toast('Nicht gespeichert: ' + err.message, true); return; }
   if (ed.add.length) await addPhotos(ed.kind, ed.id, ed.add);
@@ -750,11 +832,11 @@ async function deleteItem(id) {
 }
 function openCapture(kind, text) {
   const as = anlaesse();
-  capKind = kind || (view === 'shop' ? 'shop' : 'idea');
+  capKind = kind || (view === 'shop' ? 'shop' : view === 'tasks' ? 'task' : 'idea');
   $('cWhich').innerHTML = as.length ? as.map((a, n) => `<button type="button" class="chip${n === 0 ? ' on' : ''}" data-aid="${a.id}">${esc(a.icon || '📌')} ${esc(a.name)}</button>`).join('') : '<p class="sub">Noch kein Anlass – unten „Neue Gewohnheit / Anlass“, Art „Anlass“.</p>';
   const preStore = shopStore && shopStore !== ALL ? shopStore : storesList()[0];
   $('cStores').innerHTML = storesList().map(st => `<button type="button" class="chip${st === preStore ? ' on' : ''}" data-store="${esc(st)}">${storeIcon(st)} ${esc(st)}</button>`).join('');
-  $('cText').value = text || ''; $('cKeep').checked = false; $('cDue').value = ''; capPhotos = [];
+  $('cText').value = text || ''; $('cKeep').checked = false; $('cDue').value = ''; capPhotos = []; capWho = cfg.lastWho || 'mine'; $('cPlaces').innerHTML = '';
   capUI(); $('capture').showModal(); if (!text) setTimeout(() => $('cText').focus(), 50);
 }
 
@@ -1173,6 +1255,13 @@ function bind() {
   $('fileCam').addEventListener('cancel', () => { if (photoResolve) { photoResolve(null); photoResolve = null; } });
   $('fileGal').addEventListener('cancel', () => { if (photoResolve) { photoResolve(null); photoResolve = null; } });
   $('itemForm').addEventListener('submit', saveItemEdit);
+  $('iMove').addEventListener('click', () => { if (itemEdit) moveTask(itemEdit.kind, itemEdit.id); });
+  $('sharedList').addEventListener('click', e => { const c = e.target.closest('[data-shop]'); if (c) return toggleShop(c.dataset.shop); const x = e.target.closest('[data-sdel]'); if (x) return deleteShop(x.dataset.sdel); const ph = e.target.closest('[data-sphoto]'); if (ph) return showPhotos('errand', ph.dataset.sphoto); const m = e.target.closest('[data-smove]'); if (m) openItemEdit('errand', m.dataset.smove); });
+  $('mineList').addEventListener('click', e => { const c = e.target.closest('[data-mine]'); if (c) return toggleMine(c.dataset.mine); const ph = e.target.closest('[data-mphoto]'); if (ph) return showPhotos('mine', ph.dataset.mphoto); const m = e.target.closest('[data-medit]'); if (m) openItemEdit('mine', m.dataset.medit); });
+  $('mineAll').addEventListener('click', () => { mineAll = !mineAll; render(); });
+  $('taskForm').addEventListener('submit', e => { e.preventDefault(); const v = $('taskText').value.trim(); $('taskText').value = ''; openCapture('task', v); });
+  $('cWho').addEventListener('click', e => { const b = e.target.closest('[data-who]'); if (!b) return; capWho = b.dataset.who; capUI(); });
+  $('cPlaces').addEventListener('click', e => { const b = e.target.closest('[data-place]'); if (!b) return; for (const x of $('cPlaces').children) x.classList.toggle('on', x === b); });
   $('iCancel').addEventListener('click', () => $('itemDlg').close());
   $('iStores').addEventListener('click', e => { const b = e.target.closest('[data-store]'); if (!b) return; for (const x of $('iStores').children) x.classList.toggle('on', x === b); });
   for (const [btn, cam] of [['iCam', true], ['iGal', false]]) $(btn).addEventListener('click', async () => { const ed = itemEdit, bls = await pickPhotos(cam); if (bls && bls.length && itemEdit === ed) { ed.add.push(...bls); itemPhotoUI(); } });
@@ -1248,7 +1337,7 @@ function bind() {
 (async function start() {
   bind();
   cfg = await load('cfg', cfg);
-  habits = await load('habits', []); log = await load('log', {}); queue = await load('queue', {}); slots = await load('slots', {}); items = await load('items', []); keepDone = await load('keepDone', {}); routines = await load('routines', []); shop = await load('shop', shop); diary = await load('diary', diary);
+  habits = await load('habits', []); log = await load('log', {}); queue = await load('queue', {}); slots = await load('slots', {}); items = await load('items', []); keepDone = await load('keepDone', {}); routines = await load('routines', []); mine = await load('mine', []); shop = await load('shop', shop); diary = await load('diary', diary);
   { const hs = await load('history', {}); history = hs.history || {}; histAt = hs.histAt || 0; }
   if (cfg.mode === 'local') notion = makeLocalStore(); else if (cfg.token) notion = makeClient(cfg.token);
   await setupNotifications();

@@ -103,7 +103,7 @@ textarea{width:100%;font:inherit;font-size:14px;padding:10px;border-radius:12px;
 .btn.big{font-size:26px;padding:0;min-height:52px}
 .step{display:flex;align-items:center;gap:10px;padding:10px 4px;font-size:16px;color:var(--ink);border-bottom:1px solid var(--line)}
 .step input{width:22px;height:22px;min-height:0}
-.tabs{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));background:var(--card);border-radius:14px;padding:4px;margin-bottom:14px}
+.tabs{display:grid;grid-template-columns:repeat(5,minmax(0,1fr));background:var(--card);border-radius:14px;padding:4px;margin-bottom:14px}
 .stores{display:flex;gap:8px;overflow-x:auto;padding-bottom:6px;margin-bottom:10px;scrollbar-width:none}
 .store{flex:none;border:0;background:var(--card);border-radius:20px;padding:10px 14px;min-height:44px;cursor:pointer;white-space:nowrap}
 .store b{background:var(--task);color:#fff;border-radius:10px;padding:1px 7px;font-size:12px;margin-left:4px}
@@ -122,6 +122,7 @@ textarea{width:100%;font:inherit;font-size:14px;padding:10px;border-radius:12px;
 .plist{max-height:72vh;overflow-y:auto;display:flex;flex-direction:column;gap:10px}.plist img{max-width:100%;display:block;margin:0 auto;border-radius:12px}
 .thumbs{display:flex;flex-wrap:wrap;gap:8px;width:100%}.thumbs:empty{display:none}.pt{position:relative}.px{position:absolute;top:-6px;right:-6px;width:28px;height:28px;border-radius:50%;border:0;background:var(--err);color:#fff;font-size:16px;cursor:pointer}
 .ph small{font-size:12px;margin-left:2px}
+.nm small.nt.late{color:var(--err)}
 .suggs{display:flex;flex-direction:column;gap:6px;margin:-4px 0 10px}
 .sugg{display:block;width:100%;text-align:left;border:0;background:var(--card);border-radius:12px;padding:10px 12px;font-size:15px;min-height:44px;cursor:pointer}
 .sugg small{display:block;color:var(--mute);font-size:13px}.sugg.have{border-left:4px solid var(--done);cursor:default}
@@ -129,7 +130,7 @@ textarea{width:100%;font:inherit;font-size:14px;padding:10px;border-radius:12px;
 .seg{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:6px;margin-bottom:6px}
 .seg button{border:1px solid var(--line);background:var(--bg);border-radius:12px;padding:10px 6px;min-height:44px;cursor:pointer;font-weight:600}
 .seg button.on{background:var(--acc);color:var(--bg);border-color:var(--acc)}
-.tabs button{border:0;background:none;border-radius:10px;padding:10px 4px;font-size:15px;min-height:44px;font-weight:600;color:var(--mute);cursor:pointer}
+.tabs button{border:0;background:none;border-radius:10px;padding:10px 2px;font-size:13.5px;min-height:44px;font-weight:600;color:var(--mute);cursor:pointer}
 .tabs button.on{background:var(--acc);color:var(--bg)}
 li.all{display:block;padding:12px 14px}
 li.all .info{display:block;width:100%;background:none;border:0;text-align:left;padding:0;cursor:pointer}
@@ -206,7 +207,7 @@ button:focus-visible,input:focus-visible,select:focus-visible{outline:3px solid 
     <button class="icon" id="syncBtn" aria-label="Mit Notion abgleichen"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><path d="M20 12a8 8 0 0 1-14 5.3M4 12a8 8 0 0 1 14-5.3"/><path d="M18 3v4h-4M6 21v-4h4"/></svg></button>
     <button class="icon" id="settingsBtn" aria-label="Einstellungen"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><path d="M4 7h10M18 7h2M4 17h2M10 17h10"/><circle cx="16" cy="7" r="2"/><circle cx="8" cy="17" r="2"/></svg></button>
   </header>
-  <nav class="tabs" id="tabs"><button class="on" data-view="today">Heute</button><button data-view="diary">Tagebuch</button><button data-view="shop">Einkauf</button><button data-view="all">Alle</button></nav>
+  <nav class="tabs" id="tabs"><button class="on" data-view="today">Heute</button><button data-view="diary">Tagebuch</button><button data-view="shop">Einkauf</button><button data-view="tasks">Aufgaben</button><button data-view="all">Alle</button></nav>
   <div class="warn" id="permWarn" hidden>Benachrichtigungen sind aus. Ohne sie gibt es keine Erinnerungen.<br><button class="btn" id="permBtn" type="button">Erlauben</button></div>
   <div id="todayView">
   <nav class="days" id="days" aria-label="Tag wählen"></nav>
@@ -224,6 +225,11 @@ button:focus-visible,input:focus-visible,select:focus-visible{outline:3px solid 
     <ul id="shopList" class="items"></ul>
     <button class="btn wide" id="shopDone" type="button" hidden>Fertig eingekauft – Abgehaktes ausblenden</button>
     <div id="freqBox" hidden><h2>Häufig gekauft</h2><div class="chips" id="freq"></div></div>
+  </div>
+  <div id="tasksView" hidden>
+    <form id="taskForm" class="shopadd"><input id="taskText" placeholder="Neue Aufgabe …" autocomplete="off" enterkeyhint="done"><button class="btn pri" type="submit" aria-label="hinzufügen">+</button></form>
+    <div id="sharedBox"><h2>👥 Gemeinsam</h2><p class="sub">Das seht ihr beide.</p><ul id="sharedList" class="items"></ul></div>
+    <div id="mineBox"><h2>🔒 Nur ich</h2><p class="sub">Davon weiß niemand sonst.</p><ul id="mineList" class="items"></ul><button class="btn wide" id="mineAll" type="button" hidden>Alle offenen zeigen</button></div>
   </div>
   <div id="diaryView" hidden>
     <button class="dnew" id="dNew" type="button">＋ Moment festhalten</button>
@@ -310,6 +316,8 @@ button:focus-visible,input:focus-visible,select:focus-visible{outline:3px solid 
     <div id="cShop" hidden><label>Wo?</label><div class="chips" id="cStores"></div></div>
     <label for="cText">Was?</label>
     <textarea id="cText" rows="3" autocomplete="off"></textarea>
+    <div class="seg" id="cWho" hidden><button type="button" data-who="shared">👥 Gemeinsam</button><button type="button" data-who="mine">🔒 Nur ich</button></div>
+    <div id="cPlacesBox" hidden><label>Wo?</label><div class="chips" id="cPlaces"></div></div>
     <p class="sub" id="cHint" hidden>Erste Zeile = Name, weitere Zeilen = Notiz</p>
     <div id="cPhotoBox" class="photobox"><span id="cThumbs" class="thumbs"></span><button type="button" class="btn sm" id="cCam">📷 Foto</button><button type="button" class="btn sm" id="cGal">🖼 Galerie</button></div>
     <div id="cDueBox" hidden><label for="cDue">Frist (optional)</label><input id="cDue" type="date"></div>
@@ -347,10 +355,12 @@ button:focus-visible,input:focus-visible,select:focus-visible{outline:3px solid 
   <form id="itemForm">
     <label for="iName">Was?</label>
     <input id="iName" autocomplete="off">
-    <div id="iStoreBox"><label>Laden</label><div class="chips" id="iStores"></div></div>
+    <div id="iStoreBox"><label id="iStoreLbl">Laden</label><div class="chips" id="iStores"></div></div>
+    <div id="iDueBox" hidden><label for="iDue">Frist</label><input id="iDue" type="date"></div>
     <label for="iNote">Notiz</label>
     <textarea id="iNote" rows="2" placeholder="z. B. die blaue Packung, 2 Stück"></textarea>
     <div id="iPhotoBox"><label>Fotos</label><div class="photobox"><span id="iThumbs" class="thumbs"></span><button type="button" class="btn sm" id="iCam">📷 Foto</button><button type="button" class="btn sm" id="iGal">🖼 Galerie</button></div></div>
+    <button class="btn wide" id="iMove" type="button" hidden>👥 Gemeinsam machen</button>
     <div class="btns"><button class="btn" id="iCancel" type="button">Abbrechen</button><button class="btn pri" type="submit">Speichern</button></div>
   </form>
 </dialog>

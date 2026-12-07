@@ -49,11 +49,11 @@ export function makeLocalStore() {
     // shopping list + inbox (phone only)
     async ensureShopDb() { return 'local'; },
     async shop() { const d = await get(); return { items: clone(d.shop || []), stores: [] }; },
-    async addShop(_db, name, store, note) { await get(); db.shop = db.shop || []; const id = newId(); db.shop.push({ id, name, store, bought: false, boughtAt: '', count: 0, note: note || '' }); await put(); return id; },
+    async addShop(_db, name, store, note, art) { await get(); db.shop = db.shop || []; const id = newId(); db.shop.push({ id, name, store, bought: false, boughtAt: '', count: 0, note: note || '', art: art || '' }); await put(); return id; },
     async setShop(id, it) { await get(); const x = (db.shop || []).find(y => y.id === id); if (x) { Object.assign(x, { bought: !!it.bought, boughtAt: it.boughtAt || '', count: it.count || 0, store: it.store || x.store }); await put(); } },
     async removeShop(id) { await get(); db.shop = (db.shop || []).filter(x => x.id !== id); await put(); },
     async findInbox() { return { ideas: 'local', tasks: 'local' }; },
-    async editShop(id, it) { await get(); const x = (db.shop || []).find(y => y.id === id); if (x) { Object.assign(x, { name: it.name, note: it.note || '', store: it.store || x.store }); await put(); } },
+    async editShop(id, it) { await get(); const x = (db.shop || []).find(y => y.id === id); if (x) { Object.assign(x, { name: it.name, note: it.note || '', store: it.store || x.store, art: it.art || x.art || '' }); await put(); } },
     async capture(_db, kind, text, due) { await get(); db.inbox = db.inbox || []; db.inbox.push({ id: newId(), kind, text, due: due || '', at: new Date().toISOString() }); await put(); },
     async inbox() { return clone((await get()).inbox || []); },
     async removeInbox(id) { await get(); db.inbox = (db.inbox || []).filter(x => x.id !== id); await put(); },
