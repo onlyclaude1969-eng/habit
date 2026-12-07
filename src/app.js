@@ -1197,7 +1197,9 @@ async function finishSetup(token, ids) {
     catch (e) { toast('Übertragen fehlgeschlagen: ' + e.message + ' – deine Daten bleiben auf dem Handy.', true); return; }
     habits = []; log = {}; items = []; history = {}; histAt = 0; queue = {};
   }
-  cfg = { token, habitDb: ids.habitDb, logDb: ids.logDb, listDb: ids.listDb || '', mode: 'notion' }; await save('cfg', cfg);
+  // keep the shared-list key and other settings when switching from offline to Notion
+  const keep = cfg.shopToken ? { shopToken: cfg.shopToken, shopDb: cfg.shopDb } : {};
+  cfg = { ...keep, extraStores: cfg.extraStores, lastWho: cfg.lastWho, token, habitDb: ids.habitDb, logDb: ids.logDb, listDb: ids.listDb || '', mode: 'notion' }; await save('cfg', cfg);
   notion = client; $('setup').hidden = true; $('main').hidden = false; $('addBtn').hidden = false; $('tokenIn').value = '';
   render(); await sync();
 }
