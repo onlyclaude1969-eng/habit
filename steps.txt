@@ -1,0 +1,12 @@
+Set up job: success
+Run actions/checkout@v4: success
+Run actions/setup-node@v4: success
+Run actions/setup-java@v4: success
+Run gradle/actions/setup-gradle@v4: success
+Build web + APK: success
+Publish release: null
+Save log for debugging: null
+Post Run gradle/actions/setup-gradle@v4: null
+Post Run actions/setup-java@v4: null
+Post Run actions/setup-node@v4: null
+Post Run actions/checkout@v4: null
